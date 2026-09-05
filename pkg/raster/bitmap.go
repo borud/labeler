@@ -106,6 +106,17 @@ func (b *Bitmap) Draw(src *Bitmap, x, y int) {
 	}
 }
 
+// DrawOpaque composites src onto b, replacing the destination rather than
+// adding to it. Used by objects that own their whole bounding box, where blank
+// areas are part of the design rather than absence of one.
+func (b *Bitmap) DrawOpaque(src *Bitmap, x, y int) {
+	for sy := range src.Height {
+		for sx := range src.Width {
+			b.Set(x+sx, y+sy, src.Get(sx, sy))
+		}
+	}
+}
+
 // TSPLBits returns the bitmap in the polarity the TSPL BITMAP command expects,
 // where a clear bit is a black dot. Padding bits past the end of each row are
 // set, so they print as nothing.
