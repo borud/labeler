@@ -1,0 +1,532 @@
+package api_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"image/png"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/borud/tspl/pkg/api"
+	"github.com/borud/tspl/pkg/model"
+	"github.com/borud/tspl/pkg/raster"
+	"github.com/borud/tspl/pkg/store"
+	"github.com/borud/tspl/pkg/store/sqlitestore"
+)
+
+func TestMain(m *testing.M) {
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	os.Exit(m.Run())
+}
+
+// newServer returns a running test server and the store behind it, so tests can
+// seed data directly rather than through the API they are testing.
+func newServer(t *testing.T) (*httptest.Server, store.Store) {
+	t.Helper()
+
+	db, err := sqlitestore.Create(":memory:")
+	if err != nil {
+		t.Fatalf("create store: %v", err)
+	}
+
+	fonts, err := raster.NewFontSet()
+	if err != nil {
+		t.Fatalf("create font set: %v", err)
+	}
+
+	srv := httptest.NewServer(api.New(db, fonts, nil, slog.Default()).Routes())
+	t.Cleanup(func() {
+		srv.Close()
+		db.Close()
+	})
+	return srv, db
+}
+
+// do performs a request and returns the response. The body is left open for the
+// caller to read and is closed on cleanup.
+func do(t *testing.T, method, url string, body any) *http.Response {
+	t.Helper()
+
+	var reader io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("encode request: %v", err)
+		}
+		reader = bytes.NewReader(encoded)
+	}
+
+	req, err := http.NewRequest(method, url, reader)
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	return resp
+}
+
+// decode reads a JSON response body into v, failing on an unexpected status.
+func decodeBody(t *testing.T, resp *http.Response, wantStatus int, v any) {
+	t.Helper()
+
+	if resp.StatusCode != wantStatus {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status = %d, want %d; body: %s", resp.StatusCode, wantStatus, body)
+	}
+	if v == nil {
+		return
+	}
+	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+}
+
+func seedMedia(t *testing.T, db store.Store) model.Media {
+	t.Helper()
+
+	m, err := db.CreateMedia(t.Context(), model.Media{
+		ID: "m1", Name: "50x40", Kind: model.MediaGap,
+		WidthMM: 50, HeightMM: 40, GapMM: 3,
+	})
+	if err != nil {
+		t.Fatalf("seed media: %v", err)
+	}
+	return m
+}
+
+func seedPrinter(t *testing.T, db store.Store, transport string) model.Printer {
+	t.Helper()
+
+	p, err := db.CreatePrinter(t.Context(), model.Printer{
+		ID: "p1", Name: "test", Transport: transport,
+		DPI: model.DefaultDPI, Density: 8, Speed: 4, Direction: 1,
+	})
+	if err != nil {
+		t.Fatalf("seed printer: %v", err)
+	}
+	return p
+}
+
+func seedLabel(t *testing.T, db store.Store, objects ...model.Object) model.Label {
+	t.Helper()
+
+	l, err := db.CreateLabel(t.Context(), model.Label{
+		ID: "l1", Name: "test", MediaID: "m1",
+		DPI: model.DefaultDPI, WidthDots: 400, HeightDots: 320,
+		Objects: objects,
+	})
+	if err != nil {
+		t.Fatalf("seed label: %v", err)
+	}
+	return l
+}
+
+func textObject(id, content string) model.Object {
+	return model.Object{
+		ID: id, Kind: model.KindText, X: 10, Y: 10, W: 300, H: 40,
+		Text: &model.TextProps{Content: content, Font: raster.FamilySans, SizePt: 14},
+	}
+}
+
+func TestHealth(t *testing.T) {
+	srv, _ := newServer(t)
+
+	var got map[string]string
+	decodeBody(t, do(t, http.MethodGet, srv.URL+"/healthz", nil), http.StatusOK, &got)
+
+	if got["status"] != "ok" {
+		t.Errorf("status = %q, want ok", got["status"])
+	}
+}
+
+func TestMediaCRUD(t *testing.T) {
+	srv, _ := newServer(t)
+
+	var created model.Media
+	decodeBody(t, do(t, http.MethodPost, srv.URL+"/api/media", model.Media{
+		Name: "100x50", Kind: model.MediaGap, WidthMM: 100, HeightMM: 50, GapMM: 2,
+	}), http.StatusCreated, &created)
+
+	if created.ID == "" {
+		t.Fatal("the server did not assign an id")
+	}
+
+	var fetched model.Media
+	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/media/"+created.ID, nil), http.StatusOK, &fetched)
+	if fetched.Name != "100x50" {
+		t.Errorf("name = %q", fetched.Name)
+	}
+
+	created.Name = "renamed"
+	var updated model.Media
+	decodeBody(t, do(t, http.MethodPut, srv.URL+"/api/media/"+created.ID, created), http.StatusOK, &updated)
+	if updated.Name != "renamed" {
+		t.Errorf("update did not take: %q", updated.Name)
+	}
+
+	decodeBody(t, do(t, http.MethodDelete, srv.URL+"/api/media/"+created.ID, nil), http.StatusNoContent, nil)
+	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/media/"+created.ID, nil), http.StatusNotFound, nil)
+}
+
+func TestListsAreArraysNotNull(t *testing.T) {
+	// A JSON null where the client expects an array is the kind of thing that
+	// works in every test and breaks on the empty installation.
+	srv, _ := newServer(t)
+
+	for _, path := range []string{"/api/media", "/api/labels", "/api/printers"} {
+		t.Run(path, func(t *testing.T) {
+			resp := do(t, http.MethodGet, srv.URL+path, nil)
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatalf("read body: %v", err)
+			}
+			if got := strings.TrimSpace(string(body)); got != "[]" {
+				t.Errorf("body = %s, want []", got)
+			}
+		})
+	}
+}
+
+func TestUnknownFieldIsRejected(t *testing.T) {
+	// A typo in a field name should be reported rather than silently ignored,
+	// which otherwise leaves the user wondering why their change did nothing.
+	//
+	// Note that encoding/json matches names case-insensitively, so "widthMM"
+	// would be accepted as "widthMm". Only a genuinely different name is
+	// rejected.
+	srv, _ := newServer(t)
+
+	resp := do(t, http.MethodPost, srv.URL+"/api/media", map[string]any{
+		"name": "x", "kind": "gap", "widthMm": 50, "heightMm": 40,
+		"widht": 50,
+	})
+	decodeBody(t, resp, http.StatusBadRequest, nil)
+}
+
+func TestMismatchedIDIsRejected(t *testing.T) {
+	// The path is authoritative; a body naming something else is a mistake
+	// worth reporting rather than quietly renaming another row.
+	srv, db := newServer(t)
+	media := seedMedia(t, db)
+
+	media.ID = "somethingelse"
+	decodeBody(t, do(t, http.MethodPut, srv.URL+"/api/media/m1", media), http.StatusBadRequest, nil)
+}
+
+func TestCreateLabelSizesFromItsMedia(t *testing.T) {
+	// Asking the caller to convert millimetres to dots would invite two
+	// answers to the same question.
+	srv, db := newServer(t)
+	seedMedia(t, db)
+
+	var created model.Label
+	decodeBody(t, do(t, http.MethodPost, srv.URL+"/api/labels", model.Label{
+		Name: "from media", MediaID: "m1",
+	}), http.StatusCreated, &created)
+
+	if created.WidthDots != 400 || created.HeightDots != 320 {
+		t.Errorf("size = %dx%d dots, want 400x320", created.WidthDots, created.HeightDots)
+	}
+	if created.DPI != model.DefaultDPI {
+		t.Errorf("dpi = %d, want %d", created.DPI, model.DefaultDPI)
+	}
+}
+
+func TestListLabelsFiltersTemplates(t *testing.T) {
+	srv, db := newServer(t)
+	seedMedia(t, db)
+	seedLabel(t, db)
+
+	if _, err := db.CreateLabel(t.Context(), model.Label{
+		ID: "t1", Name: "template", MediaID: "m1", IsTemplate: true,
+		DPI: model.DefaultDPI, WidthDots: 400, HeightDots: 320,
+	}); err != nil {
+		t.Fatalf("seed template: %v", err)
+	}
+
+	var all []model.Label
+	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/labels", nil), http.StatusOK, &all)
+	if len(all) != 2 {
+		t.Errorf("got %d labels, want 2", len(all))
+	}
+
+	var templates []model.Label
+	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/labels?template=true", nil), http.StatusOK, &templates)
+	if len(templates) != 1 || templates[0].ID != "t1" {
+		t.Errorf("got %v, want just the template", templates)
+	}
+}
+
+func TestRenderPNG(t *testing.T) {
+	srv, db := newServer(t)
+	seedMedia(t, db)
+	seedLabel(t, db, textObject("t", "Hello"))
+
+	resp := do(t, http.MethodGet, srv.URL+"/api/labels/l1/render.png", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Content-Type"); got != "image/png" {
+		t.Errorf("content type = %q, want image/png", got)
+	}
+	// A stale preview is worse than no preview, and the preview changes on
+	// every edit.
+	if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("cache control = %q, want no-store", got)
+	}
+
+	img, err := png.Decode(resp.Body)
+	if err != nil {
+		t.Fatalf("decode png: %v", err)
+	}
+
+	// The default scale magnifies so a dot is visible on screen.
+	if got := img.Bounds(); got.Dx() != 800 || got.Dy() != 640 {
+		t.Errorf("size = %dx%d, want 800x640 at the default scale", got.Dx(), got.Dy())
+	}
+}
+
+func TestRenderScale(t *testing.T) {
+	srv, db := newServer(t)
+	seedMedia(t, db)
+	seedLabel(t, db)
+
+	resp := do(t, http.MethodGet, srv.URL+"/api/labels/l1/render.png?scale=1", nil)
+	img, err := png.Decode(resp.Body)
+	if err != nil {
+		t.Fatalf("decode png: %v", err)
+	}
+	if got := img.Bounds(); got.Dx() != 400 || got.Dy() != 320 {
+		t.Errorf("size = %dx%d, want the label's 400x320 at scale 1", got.Dx(), got.Dy())
+	}
+}
+
+func TestRenderRejectsBadScale(t *testing.T) {
+	srv, db := newServer(t)
+	seedMedia(t, db)
+	seedLabel(t, db)
+
+	for _, scale := range []string{"0", "-1", "999", "abc"} {
+		t.Run(scale, func(t *testing.T) {
+			decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/labels/l1/render.png?scale="+scale, nil),
+				http.StatusBadRequest, nil)
+		})
+	}
+}
+
+func TestRenderMissingLabelIsNotFound(t *testing.T) {
+	srv, _ := newServer(t)
+	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/labels/nope/render.png", nil), http.StatusNotFound, nil)
+}
+
+func TestRenderBindsTemplateSlotsFromTheQuery(t *testing.T) {
+	// Previewing a filled-in template and an empty one share an endpoint, so
+	// the designer does not need a second code path for templates.
+	srv, db := newServer(t)
+	seedMedia(t, db)
+	seedLabel(t, db, textObject("t", "Part {{sku}}"))
+
+	plain := do(t, http.MethodGet, srv.URL+"/api/labels/l1/render.png?scale=1", nil)
+	plainBody, err := io.ReadAll(plain.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+
+	bound := do(t, http.MethodGet, srv.URL+"/api/labels/l1/render.png?scale=1&sku=ABC123", nil)
+	boundBody, err := io.ReadAll(bound.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+
+	if bytes.Equal(plainBody, boundBody) {
+		t.Error("binding a slot did not change the rendered label")
+	}
+}
+
+func TestLabelTSPL(t *testing.T) {
+	srv, db := newServer(t)
+	seedMedia(t, db)
+	seedPrinter(t, db, "null://")
+	seedLabel(t, db, textObject("t", "Hello"))
+
+	resp := do(t, http.MethodGet, srv.URL+"/api/labels/l1/tspl", nil)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d; body: %s", resp.StatusCode, body)
+	}
+
+	for _, want := range []string{"SIZE 400 dot,320 dot", "GAP 24 dot,0 dot", "CLS", "BITMAP 0,0,50,320,0,", "PRINT 1,1"} {
+		if !bytes.Contains(body, []byte(want)) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
+
+func TestTSPLNeedsAPrinter(t *testing.T) {
+	srv, db := newServer(t)
+	seedMedia(t, db)
+	seedLabel(t, db)
+
+	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/labels/l1/tspl", nil), http.StatusBadRequest, nil)
+}
+
+func TestSeveralPrintersMustBeNamed(t *testing.T) {
+	// Defaulting to one of several printers would be a guess, and the wrong
+	// guess wastes a label.
+	srv, db := newServer(t)
+	seedMedia(t, db)
+	seedLabel(t, db)
+
+	for _, id := range []string{"p1", "p2"} {
+		if _, err := db.CreatePrinter(t.Context(), model.Printer{
+			ID: id, Name: id, Transport: "null://", DPI: model.DefaultDPI, Direction: 1,
+		}); err != nil {
+			t.Fatalf("seed printer: %v", err)
+		}
+	}
+
+	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/labels/l1/tspl", nil), http.StatusBadRequest, nil)
+	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/labels/l1/tspl?printer=p2", nil), http.StatusOK, nil)
+}
+
+func TestPrintToAFile(t *testing.T) {
+	srv, db := newServer(t)
+	seedMedia(t, db)
+	seedLabel(t, db, textObject("t", "Print me"))
+
+	path := t.TempDir() + "/job.tspl"
+	seedPrinter(t, db, "file://"+path)
+
+	var got map[string]any
+	decodeBody(t, do(t, http.MethodPost, srv.URL+"/api/labels/l1/print", map[string]any{
+		"sets": 2, "copies": 3,
+	}), http.StatusOK, &got)
+
+	if got["printed"] != true {
+		t.Errorf("response = %v, want printed", got)
+	}
+
+	written, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read printed job: %v", err)
+	}
+	if !bytes.Contains(written, []byte("PRINT 2,3")) {
+		t.Error("the job did not reach the transport with the requested counts")
+	}
+}
+
+func TestPrintBindsTemplateParams(t *testing.T) {
+	srv, db := newServer(t)
+	seedMedia(t, db)
+	seedLabel(t, db, textObject("t", "{{sku}}"))
+
+	path := t.TempDir() + "/job.tspl"
+	seedPrinter(t, db, "file://"+path)
+
+	decodeBody(t, do(t, http.MethodPost, srv.URL+"/api/labels/l1/print", map[string]any{
+		"sets": 1, "copies": 1, "params": map[string]string{"sku": "ABC"},
+	}), http.StatusOK, nil)
+
+	written, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read printed job: %v", err)
+	}
+	if len(written) == 0 {
+		t.Error("nothing was printed")
+	}
+}
+
+func TestPrintToAnUnreachablePrinterIsABadGateway(t *testing.T) {
+	// A printer that is off is not the caller's mistake, and should not read
+	// like one.
+	srv, db := newServer(t)
+	seedMedia(t, db)
+	seedLabel(t, db)
+	seedPrinter(t, db, "file:///no/such/directory/job.tspl")
+
+	decodeBody(t, do(t, http.MethodPost, srv.URL+"/api/labels/l1/print", map[string]any{
+		"sets": 1, "copies": 1,
+	}), http.StatusBadGateway, nil)
+}
+
+func TestLabelWithMissingMediaStillPrints(t *testing.T) {
+	// A label carries its own dimensions, so deleting the stock it was designed
+	// for must not make it unprintable.
+	srv, db := newServer(t)
+	seedMedia(t, db)
+	seedLabel(t, db, textObject("t", "orphan"))
+	seedPrinter(t, db, "null://")
+
+	if err := db.DeleteMedia(t.Context(), "m1"); err != nil {
+		t.Fatalf("delete media: %v", err)
+	}
+
+	resp := do(t, http.MethodGet, srv.URL+"/api/labels/l1/tspl", nil)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d; body: %s", resp.StatusCode, body)
+	}
+	if !bytes.Contains(body, []byte("SIZE 400 dot,320 dot")) {
+		t.Error("the label's own dimensions were not used")
+	}
+}
+
+func TestPrinterCRUD(t *testing.T) {
+	srv, _ := newServer(t)
+
+	var created model.Printer
+	decodeBody(t, do(t, http.MethodPost, srv.URL+"/api/printers", model.Printer{
+		Name: "shelf", Transport: "tcp://printer.local:9100", Direction: 1,
+	}), http.StatusCreated, &created)
+
+	if created.DPI != model.DefaultDPI {
+		t.Errorf("dpi = %d, want the default %d", created.DPI, model.DefaultDPI)
+	}
+
+	decodeBody(t, do(t, http.MethodDelete, srv.URL+"/api/printers/"+created.ID, nil), http.StatusNoContent, nil)
+}
+
+func TestPrinterWithoutASchemeIsRejected(t *testing.T) {
+	srv, _ := newServer(t)
+
+	decodeBody(t, do(t, http.MethodPost, srv.URL+"/api/printers", model.Printer{
+		Name: "bad", Transport: "/dev/usb/lp0",
+	}), http.StatusBadRequest, nil)
+}
+
+func TestListFonts(t *testing.T) {
+	// The designer offers exactly what the renderer can use, so this has to
+	// report the real set rather than a hardcoded list.
+	srv, _ := newServer(t)
+
+	var families []string
+	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/fonts", nil), http.StatusOK, &families)
+
+	found := false
+	for _, f := range families {
+		if f == raster.FamilySans {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("families = %v, want them to include %q", families, raster.FamilySans)
+	}
+}

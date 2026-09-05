@@ -1,0 +1,75 @@
+// Package api is the REST interface to the label designer.
+//
+// Routing uses the standard library's pattern matching, which since Go 1.22
+// covers methods and path wildcards; a router dependency would earn its keep
+// only if this API were much larger than it is.
+package api
+
+import (
+	"log/slog"
+	"net/http"
+
+	"github.com/borud/tspl/pkg/raster"
+	"github.com/borud/tspl/pkg/store"
+)
+
+// Server holds everything the handlers need.
+type Server struct {
+	store    store.Store
+	fonts    *raster.FontSet
+	log      *slog.Logger
+	frontend http.Handler
+}
+
+// New returns a Server. The frontend handler may be nil, in which case only the
+// API is served.
+func New(st store.Store, fonts *raster.FontSet, frontend http.Handler, log *slog.Logger) *Server {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Server{store: st, fonts: fonts, log: log, frontend: frontend}
+}
+
+// Routes returns the HTTP handler for the whole application.
+func (s *Server) Routes() http.Handler {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /api/media", s.listMedia)
+	mux.HandleFunc("POST /api/media", s.createMedia)
+	mux.HandleFunc("GET /api/media/{id}", s.getMedia)
+	mux.HandleFunc("PUT /api/media/{id}", s.updateMedia)
+	mux.HandleFunc("DELETE /api/media/{id}", s.deleteMedia)
+
+	mux.HandleFunc("GET /api/labels", s.listLabels)
+	mux.HandleFunc("POST /api/labels", s.createLabel)
+	mux.HandleFunc("GET /api/labels/{id}", s.getLabel)
+	mux.HandleFunc("PUT /api/labels/{id}", s.updateLabel)
+	mux.HandleFunc("DELETE /api/labels/{id}", s.deleteLabel)
+	mux.HandleFunc("GET /api/labels/{id}/render.png", s.renderLabel)
+	mux.HandleFunc("GET /api/labels/{id}/tspl", s.labelTSPL)
+	mux.HandleFunc("POST /api/labels/{id}/print", s.printLabel)
+
+	mux.HandleFunc("GET /api/printers", s.listPrinters)
+	mux.HandleFunc("POST /api/printers", s.createPrinter)
+	mux.HandleFunc("GET /api/printers/{id}", s.getPrinter)
+	mux.HandleFunc("PUT /api/printers/{id}", s.updatePrinter)
+	mux.HandleFunc("DELETE /api/printers/{id}", s.deletePrinter)
+
+	mux.HandleFunc("GET /api/fonts", s.listFonts)
+	mux.HandleFunc("GET /healthz", s.health)
+
+	if s.frontend != nil {
+		mux.Handle("/", s.frontend)
+	}
+	return mux
+}
+
+func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// listFonts reports the font families available for text objects, so the
+// designer can offer exactly what the renderer can actually use.
+func (s *Server) listFonts(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.fonts.Families())
+}
