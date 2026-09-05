@@ -1,0 +1,5 @@
+/bin/
+/dist/
+/pkg/web/dist/*
+!/pkg/web/dist/.gitkeep
+/web/elm-stuff/
