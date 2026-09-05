@@ -1,0 +1,504 @@
+module Update exposing (Msg(..), init, update)
+
+{-| State transitions.
+-}
+
+import Api exposing (RemoteData(..))
+import Browser
+import Browser.Navigation as Nav
+import Http
+import Model exposing (Drag, DragMode(..), Editor, Handle, Model, NoticeKind(..), Page(..))
+import Route
+import Types exposing (Label, Media, Object, ObjectId, Printer, Props(..))
+import Url exposing (Url)
+
+
+type Msg
+    = LinkClicked Browser.UrlRequest
+    | UrlChanged Url
+    | GotLabels (Result Http.Error (List Label))
+    | GotMedia (Result Http.Error (List Media))
+    | GotPrinters (Result Http.Error (List Printer))
+    | GotFonts (Result Http.Error (List String))
+      -- browsing
+    | OpenLabel String
+    | GotLabel (Result Http.Error Label)
+    | CloseEditor
+    | CreateLabel String
+    | LabelCreated (Result Http.Error Label)
+    | DeleteLabel String
+    | LabelDeleted (Result Http.Error ())
+      -- editing
+    | Save
+    | Saved (Result Http.Error Label)
+    | AddObject Props
+    | DeleteSelected
+    | RotateSelected
+    | SelectObject (Maybe ObjectId)
+    | RaiseSelected
+    | LowerSelected
+    | SetScale Int
+    | SetLabelName String
+    | UpdateSelected (Object -> Object)
+      -- pointer
+    | PointerDown Int Int
+    | PointerMove Int Int
+    | PointerUp
+      -- printing
+    | Print String
+    | Printed (Result Http.Error ())
+    | DismissNotice
+
+
+init : () -> Url -> Nav.Key -> ( Model, Cmd Msg )
+init _ url key =
+    let
+        model =
+            { key = key
+            , labels = Loading
+            , media = Loading
+            , printers = Loading
+            , fonts = Loading
+            , page = Browsing
+            , notice = Nothing
+            }
+
+        ( routed, routeCmd ) =
+            goTo (Route.fromUrl url) model
+    in
+    ( routed
+    , Cmd.batch
+        [ routeCmd
+        , Api.listLabels GotLabels
+        , Api.listMedia GotMedia
+        , Api.listPrinters GotPrinters
+        , Api.listFonts GotFonts
+        ]
+    )
+
+
+{-| Enter a route.
+
+An editor already showing the requested label is left alone, so returning to a
+URL the user is already on does not discard unsaved work.
+
+-}
+goTo : Route.Route -> Model -> ( Model, Cmd Msg )
+goTo route model =
+    case route of
+        Route.Browse ->
+            ( { model | page = Browsing }, Api.listLabels GotLabels )
+
+        Route.Editor id ->
+            case model.page of
+                Editing editor ->
+                    if editor.label.id == id then
+                        ( model, Cmd.none )
+
+                    else
+                        ( model, Api.getLabel id GotLabel )
+
+                Browsing ->
+                    ( model, Api.getLabel id GotLabel )
+
+
+update : Msg -> Model -> ( Model, Cmd Msg )
+update msg model =
+    case msg of
+        LinkClicked (Browser.Internal url) ->
+            ( model, Nav.pushUrl model.key (Url.toString url) )
+
+        LinkClicked (Browser.External href) ->
+            ( model, Nav.load href )
+
+        UrlChanged url ->
+            goTo (Route.fromUrl url) model
+
+        GotLabels result ->
+            ( { model | labels = Api.fromResult result }, Cmd.none )
+
+        GotMedia result ->
+            ( { model | media = Api.fromResult result }, Cmd.none )
+
+        GotPrinters result ->
+            ( { model | printers = Api.fromResult result }, Cmd.none )
+
+        GotFonts result ->
+            ( { model | fonts = Api.fromResult result }, Cmd.none )
+
+        OpenLabel id ->
+            ( model, Nav.pushUrl model.key (Route.toPath (Route.Editor id)) )
+
+        GotLabel (Ok label) ->
+            ( { model | page = Editing (Model.newEditor label) }, Cmd.none )
+
+        GotLabel (Err err) ->
+            ( problem model ("Could not open the label: " ++ Api.errorToString err), Cmd.none )
+
+        CloseEditor ->
+            ( model, Nav.pushUrl model.key (Route.toPath Route.Browse) )
+
+        CreateLabel mediaId ->
+            ( model, Api.createLabel (blankLabel mediaId) LabelCreated )
+
+        LabelCreated (Ok label) ->
+            ( { model | page = Editing (Model.newEditor label) }
+            , Nav.replaceUrl model.key (Route.toPath (Route.Editor label.id))
+            )
+
+        LabelCreated (Err err) ->
+            ( problem model ("Could not create the label: " ++ Api.errorToString err), Cmd.none )
+
+        DeleteLabel id ->
+            ( model, Api.deleteLabel id LabelDeleted )
+
+        LabelDeleted (Ok ()) ->
+            ( model, Api.listLabels GotLabels )
+
+        LabelDeleted (Err err) ->
+            ( problem model ("Could not delete the label: " ++ Api.errorToString err), Cmd.none )
+
+        Save ->
+            case Model.editorOf model of
+                Just editor ->
+                    ( Model.mapEditor (\e -> { e | saving = True }) model
+                    , Api.saveLabel editor.label Saved
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        Saved (Ok label) ->
+            ( Model.mapEditor (\e -> { e | label = label, saving = False, dirty = False }) model
+                |> info "Saved."
+            , Cmd.none
+            )
+
+        Saved (Err err) ->
+            ( Model.mapEditor (\e -> { e | saving = False }) model
+                |> (\m -> problem m ("Could not save: " ++ Api.errorToString err))
+            , Cmd.none
+            )
+
+        AddObject props ->
+            ( Model.mapEditor (addObject props) model |> touched, Cmd.none )
+
+        DeleteSelected ->
+            ( Model.mapEditor deleteSelected model |> touched, Cmd.none )
+
+        RotateSelected ->
+            ( Model.mapEditor (mapSelected (\o -> { o | rotation = Types.nextRotation o.rotation })) model |> touched
+            , Cmd.none
+            )
+
+        SelectObject id ->
+            ( Model.mapEditor (\e -> { e | selected = id }) model, Cmd.none )
+
+        RaiseSelected ->
+            ( Model.mapEditor (reorder 1) model |> touched, Cmd.none )
+
+        LowerSelected ->
+            ( Model.mapEditor (reorder -1) model |> touched, Cmd.none )
+
+        SetScale scale ->
+            ( Model.mapEditor (\e -> { e | scale = scale }) model, Cmd.none )
+
+        SetLabelName name ->
+            ( Model.mapEditor (\e -> { e | label = withName name e.label }) model |> touched, Cmd.none )
+
+        UpdateSelected f ->
+            ( Model.mapEditor (mapSelected f) model |> touched, Cmd.none )
+
+        PointerDown x y ->
+            ( Model.mapEditor (startDrag x y) model, Cmd.none )
+
+        PointerMove x y ->
+            ( Model.mapEditor (continueDrag x y) model, Cmd.none )
+
+        PointerUp ->
+            ( Model.mapEditor endDrag model |> refreshPreview, Cmd.none )
+
+        Print printerId ->
+            case Model.editorOf model of
+                Just editor ->
+                    ( model, Api.printLabel editor.label.id printerId 1 1 Printed )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        Printed (Ok ()) ->
+            ( info "Sent to the printer." model, Cmd.none )
+
+        Printed (Err err) ->
+            ( problem model ("Could not print: " ++ Api.errorToString err), Cmd.none )
+
+        DismissNotice ->
+            ( { model | notice = Nothing }, Cmd.none )
+
+
+
+-- EDITOR OPERATIONS
+
+
+{-| Mark the label changed and ask for a fresh preview.
+
+Every edit refreshes: the preview is the authoritative render, so leaving it
+stale would show the user something that is not what would print, which is the
+one thing this design exists to prevent.
+
+-}
+touched : Model -> Model
+touched model =
+    Model.mapEditor (\e -> { e | dirty = True, previewNonce = e.previewNonce + 1 }) model
+
+
+refreshPreview : Model -> Model
+refreshPreview model =
+    Model.mapEditor (\e -> { e | previewNonce = e.previewNonce + 1 }) model
+
+
+mapSelected : (Object -> Object) -> Editor -> Editor
+mapSelected f editor =
+    case editor.selected of
+        Nothing ->
+            editor
+
+        Just id ->
+            { editor | label = mapObjects (List.map (applyTo id f)) editor.label }
+
+
+applyTo : ObjectId -> (Object -> Object) -> Object -> Object
+applyTo id f object =
+    if object.id == id then
+        f object
+
+    else
+        object
+
+
+addObject : Props -> Editor -> Editor
+addObject props editor =
+    let
+        object =
+            defaultObject props editor.label
+    in
+    { editor
+        | label = mapObjects (\objects -> objects ++ [ object ]) editor.label
+        , selected = Just object.id
+    }
+
+
+deleteSelected : Editor -> Editor
+deleteSelected editor =
+    case editor.selected of
+        Nothing ->
+            editor
+
+        Just id ->
+            { editor
+                | label = mapObjects (List.filter (\o -> o.id /= id)) editor.label
+                , selected = Nothing
+            }
+
+
+{-| Move the selected object one place up or down the paint order.
+-}
+reorder : Int -> Editor -> Editor
+reorder direction editor =
+    case editor.selected of
+        Nothing ->
+            editor
+
+        Just id ->
+            { editor | label = mapObjects (move id direction) editor.label }
+
+
+move : ObjectId -> Int -> List Object -> List Object
+move id direction objects =
+    let
+        indexed =
+            List.indexedMap Tuple.pair objects
+
+        current =
+            indexed
+                |> List.filter (\( _, o ) -> o.id == id)
+                |> List.head
+                |> Maybe.map Tuple.first
+    in
+    case current of
+        Nothing ->
+            objects
+
+        Just from ->
+            let
+                to =
+                    clamp 0 (List.length objects - 1) (from + direction)
+            in
+            if to == from then
+                objects
+
+            else
+                objects
+                    |> List.filter (\o -> o.id /= id)
+                    |> insertAt to (List.filter (\o -> o.id == id) objects)
+
+
+insertAt : Int -> List a -> List a -> List a
+insertAt index inserted list =
+    List.take index list ++ inserted ++ List.drop index list
+
+
+
+-- DRAGGING
+
+
+{-| Begin a drag.
+
+The pointer is hit-tested here rather than by the browser. One overlay receives
+every event, so there is a single coordinate system and no dependence on how a
+browser reports offsets against nested SVG nodes.
+
+Resize handles are checked before objects, because a handle sits on the object's
+own edge and would otherwise always lose.
+
+-}
+startDrag : Int -> Int -> Editor -> Editor
+startDrag x y editor =
+    case Model.selectedObject editor |> Maybe.andThen (\o -> Maybe.map (Tuple.pair o) (Model.handleAt o x y)) of
+        Just ( object, handle ) ->
+            { editor | drag = Just (Drag object.id (Resizing handle) x y object) }
+
+        Nothing ->
+            case Model.hitTest editor.label.objects x y of
+                Just object ->
+                    { editor
+                        | selected = Just object.id
+                        , drag = Just (Drag object.id Moving x y object)
+                    }
+
+                Nothing ->
+                    { editor | selected = Nothing, drag = Nothing }
+
+
+continueDrag : Int -> Int -> Editor -> Editor
+continueDrag x y editor =
+    case editor.drag of
+        Nothing ->
+            editor
+
+        Just drag ->
+            let
+                moved =
+                    Model.applyDrag drag x y
+            in
+            { editor | label = mapObjects (List.map (applyTo drag.objectId (always moved))) editor.label }
+
+
+endDrag : Editor -> Editor
+endDrag editor =
+    case editor.drag of
+        Nothing ->
+            editor
+
+        Just _ ->
+            { editor | drag = Nothing, dirty = True }
+
+
+
+-- CONSTRUCTION
+
+
+mapObjects : (List Object -> List Object) -> Label -> Label
+mapObjects f label =
+    { label | objects = f label.objects }
+
+
+withName : String -> Label -> Label
+withName name label =
+    { label | name = name }
+
+
+blankLabel : String -> Label
+blankLabel mediaId =
+    { id = ""
+    , name = "Untitled"
+    , mediaId = mediaId
+    , dpi = 203
+    , widthDots = 0
+    , heightDots = 0
+    , objects = []
+    , isTemplate = False
+    , params = []
+    }
+
+
+{-| A new object, sized and placed so it lands somewhere visible.
+
+Barcodes and QR codes are given a nominal width because the renderer decides
+their real extent from the data; the number here only affects where the
+selection outline sits until the first preview comes back.
+
+-}
+defaultObject : Props -> Label -> Object
+defaultObject props label =
+    let
+        id =
+            "obj-" ++ String.fromInt (List.length label.objects + 1) ++ "-" ++ Types.kindOf props
+
+        ( w, h ) =
+            defaultSize props label
+    in
+    { id = id
+    , name = ""
+    , x = 16
+    , y = 16
+    , w = w
+    , h = h
+    , rotation = Types.Rotate0
+    , locked = False
+    , hidden = False
+    , props = props
+    }
+
+
+defaultSize : Props -> Label -> ( Int, Int )
+defaultSize props label =
+    let
+        third =
+            max 40 (label.widthDots // 3)
+    in
+    case props of
+        Text _ ->
+            ( label.widthDots // 2, 32 )
+
+        Rect _ ->
+            ( third, third )
+
+        Line _ ->
+            ( third, 2 )
+
+        Ellipse _ ->
+            ( third, third )
+
+        Image _ ->
+            ( third, third )
+
+        Barcode _ ->
+            ( third, 60 )
+
+        Qr _ ->
+            ( 80, 80 )
+
+
+
+-- NOTICES
+
+
+info : String -> Model -> Model
+info message model =
+    { model | notice = Just { kind = Info, message = message } }
+
+
+problem : Model -> String -> Model
+problem model message =
+    { model | notice = Just { kind = Problem, message = message } }

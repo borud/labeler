@@ -1,0 +1,55 @@
+module Main exposing (main)
+
+{-| The label designer.
+-}
+
+import Browser
+import Browser.Navigation as Nav
+import Html exposing (Html)
+import Model exposing (Model)
+import Update exposing (Msg(..))
+import View.Layout as Layout
+
+
+main : Program () Model Msg
+main =
+    Browser.application
+        { init = Update.init
+        , update = Update.update
+        , view = view
+        , subscriptions = subscriptions
+        , onUrlRequest = LinkClicked
+        , onUrlChange = UrlChanged
+        }
+
+
+view : Model -> Browser.Document Msg
+view model =
+    { title = title model
+    , body = [ Layout.view model ]
+    }
+
+
+{-| The document title names the open label, so a browser tab is identifiable
+when several are open.
+-}
+title : Model -> String
+title model =
+    case Model.editorOf model of
+        Just editor ->
+            editor.label.name ++ " — Label Designer"
+
+        Nothing ->
+            "Label Designer"
+
+
+{-| No subscriptions.
+
+Dragging is handled entirely by the pointer surface, which covers the canvas, so
+there is no need to listen on the document for mouse moves the way a
+handle-per-object design would.
+
+-}
+subscriptions : Model -> Sub Msg
+subscriptions _ =
+    Sub.none

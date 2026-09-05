@@ -1,0 +1,199 @@
+module Api exposing
+    ( RemoteData(..)
+    , createLabel
+    , deleteLabel
+    , errorToString
+    , fromResult
+    , getLabel
+    , listFonts
+    , listLabels
+    , listMedia
+    , listPrinters
+    , previewUrl
+    , printLabel
+    , saveLabel
+    , tsplUrl
+    , withDefault
+    )
+
+{-| HTTP access to the label designer's API.
+-}
+
+import Http
+import Json.Decode as D
+import Json.Encode as E
+import Types exposing (Label, Media, Printer)
+import Url.Builder as Url
+
+
+{-| The lifecycle of something fetched over the network.
+
+Modelling it as a type rather than a Maybe plus a Bool plus a String means the
+view cannot render "loading" and an error at once, and cannot forget that data
+might not have arrived yet.
+
+-}
+type RemoteData a
+    = NotAsked
+    | Loading
+    | Success a
+    | Failure String
+
+
+fromResult : Result Http.Error a -> RemoteData a
+fromResult result =
+    case result of
+        Ok value ->
+            Success value
+
+        Err err ->
+            Failure (errorToString err)
+
+
+withDefault : a -> RemoteData a -> a
+withDefault fallback data =
+    case data of
+        Success value ->
+            value
+
+        _ ->
+            fallback
+
+
+errorToString : Http.Error -> String
+errorToString error =
+    case error of
+        Http.BadUrl url ->
+            "bad url: " ++ url
+
+        Http.Timeout ->
+            "the server took too long to respond"
+
+        Http.NetworkError ->
+            "could not reach the server"
+
+        Http.BadStatus status ->
+            "the server returned status " ++ String.fromInt status
+
+        Http.BadBody message ->
+            "unexpected response: " ++ message
+
+
+
+-- REQUESTS
+
+
+listLabels : (Result Http.Error (List Label) -> msg) -> Cmd msg
+listLabels toMsg =
+    Http.get
+        { url = Url.absolute [ "api", "labels" ] []
+        , expect = Http.expectJson toMsg (D.list Types.decodeLabel)
+        }
+
+
+getLabel : String -> (Result Http.Error Label -> msg) -> Cmd msg
+getLabel id toMsg =
+    Http.get
+        { url = Url.absolute [ "api", "labels", id ] []
+        , expect = Http.expectJson toMsg Types.decodeLabel
+        }
+
+
+createLabel : Label -> (Result Http.Error Label -> msg) -> Cmd msg
+createLabel label toMsg =
+    Http.post
+        { url = Url.absolute [ "api", "labels" ] []
+        , body = Http.jsonBody (Types.encodeLabel label)
+        , expect = Http.expectJson toMsg Types.decodeLabel
+        }
+
+
+saveLabel : Label -> (Result Http.Error Label -> msg) -> Cmd msg
+saveLabel label toMsg =
+    request "PUT"
+        (Url.absolute [ "api", "labels", label.id ] [])
+        (Http.jsonBody (Types.encodeLabel label))
+        (Http.expectJson toMsg Types.decodeLabel)
+
+
+deleteLabel : String -> (Result Http.Error () -> msg) -> Cmd msg
+deleteLabel id toMsg =
+    request "DELETE"
+        (Url.absolute [ "api", "labels", id ] [])
+        Http.emptyBody
+        (Http.expectWhatever toMsg)
+
+
+listMedia : (Result Http.Error (List Media) -> msg) -> Cmd msg
+listMedia toMsg =
+    Http.get
+        { url = Url.absolute [ "api", "media" ] []
+        , expect = Http.expectJson toMsg (D.list Types.decodeMedia)
+        }
+
+
+listPrinters : (Result Http.Error (List Printer) -> msg) -> Cmd msg
+listPrinters toMsg =
+    Http.get
+        { url = Url.absolute [ "api", "printers" ] []
+        , expect = Http.expectJson toMsg (D.list Types.decodePrinter)
+        }
+
+
+listFonts : (Result Http.Error (List String) -> msg) -> Cmd msg
+listFonts toMsg =
+    Http.get
+        { url = Url.absolute [ "api", "fonts" ] []
+        , expect = Http.expectJson toMsg (D.list D.string)
+        }
+
+
+printLabel : String -> String -> Int -> Int -> (Result Http.Error () -> msg) -> Cmd msg
+printLabel labelId printerId sets copies toMsg =
+    Http.post
+        { url = Url.absolute [ "api", "labels", labelId, "print" ] []
+        , body =
+            Http.jsonBody
+                (E.object
+                    [ ( "printerId", E.string printerId )
+                    , ( "sets", E.int sets )
+                    , ( "copies", E.int copies )
+                    ]
+                )
+        , expect = Http.expectWhatever toMsg
+        }
+
+
+{-| The URL of the authoritative preview.
+
+The nonce is what makes an edit show up. The browser caches by URL, and the
+label's address does not change when its contents do, so without something that
+varies the preview would stay on the first render forever.
+
+-}
+previewUrl : String -> Int -> Int -> String
+previewUrl labelId scale nonce =
+    Url.absolute [ "api", "labels", labelId, "render.png" ]
+        [ Url.int "scale" scale
+        , Url.int "_v" nonce
+        ]
+
+
+tsplUrl : String -> String
+tsplUrl labelId =
+    Url.absolute [ "api", "labels", labelId, "tspl" ] []
+
+
+{-| Http.get and Http.post cover two methods; the rest need building by hand.
+-}
+request : String -> String -> Http.Body -> Http.Expect msg -> Cmd msg
+request method url body expect =
+    Http.request
+        { method = method
+        , headers = []
+        , url = url
+        , body = body
+        , expect = expect
+        , timeout = Nothing
+        , tracker = Nothing
+        }

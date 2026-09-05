@@ -1,0 +1,40 @@
+module Route exposing (Route(..), fromUrl, toPath)
+
+{-| URL routing.
+
+Deep links matter here: a label is a document someone will want to bookmark and
+paste to a colleague, and the back button should leave the editor rather than
+the application.
+
+-}
+
+import Url exposing (Url)
+import Url.Parser as Parser exposing ((</>), Parser, oneOf, s, string, top)
+
+
+type Route
+    = Browse
+    | Editor String
+
+
+fromUrl : Url -> Route
+fromUrl url =
+    Parser.parse parser url |> Maybe.withDefault Browse
+
+
+parser : Parser (Route -> a) a
+parser =
+    oneOf
+        [ Parser.map Browse top
+        , Parser.map Editor (s "labels" </> string)
+        ]
+
+
+toPath : Route -> String
+toPath route =
+    case route of
+        Browse ->
+            "/"
+
+        Editor id ->
+            "/labels/" ++ id

@@ -1,0 +1,307 @@
+/* Controls, the canvas stage, and the object and property panels. */
+
+/* CONTROLS */
+
+.button {
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    color: var(--text);
+    cursor: pointer;
+    font: inherit;
+    font-size: 13px;
+    padding: 5px 10px;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.button:hover:not(:disabled) {
+    background: var(--surface-sunken);
+}
+
+.button:disabled {
+    cursor: default;
+    opacity: 0.45;
+}
+
+.button-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-text);
+}
+
+.button-primary:hover:not(:disabled) {
+    filter: brightness(1.1);
+}
+
+.button-danger {
+    color: var(--danger);
+}
+
+.input,
+.select {
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    padding: 4px 6px;
+    width: 100%;
+}
+
+.input-multiline {
+    font-family: var(--font-mono);
+    min-height: 56px;
+    resize: vertical;
+}
+
+.checkbox {
+    align-items: center;
+    cursor: pointer;
+    display: inline-flex;
+    gap: 5px;
+    font-size: 13px;
+}
+
+.checkbox input {
+    accent-color: var(--accent);
+    height: 15px;
+    margin: 0;
+    width: 15px;
+}
+
+/* TOOLBAR */
+
+.toolbar {
+    align-items: center;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--gap);
+    padding: 8px 12px;
+}
+
+.toolbar-group {
+    display: flex;
+    gap: 4px;
+}
+
+.toolbar-spacer {
+    flex: 1;
+}
+
+.label-name-input {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    color: var(--text);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    padding: 4px 6px;
+    width: 200px;
+}
+
+.label-name-input:hover,
+.label-name-input:focus {
+    background: var(--surface-sunken);
+    border-color: var(--border);
+}
+
+/* An unsaved change has to be visible without relying on colour alone: the
+ * button text carries a marker too. */
+.button.is-dirty {
+    font-weight: 600;
+}
+
+/* CANVAS */
+
+.canvas-scroll {
+    align-items: safe center;
+    background: var(--surface-sunken);
+    display: flex;
+    flex: 1;
+    justify-content: safe center;
+    min-width: 0;
+    overflow: auto;
+    padding: 24px;
+}
+
+.canvas-stage {
+    box-shadow: 0 1px 6px rgb(0 0 0 / 25%);
+    flex: none;
+    position: relative;
+}
+
+/* The preview is always shown on white, whatever the interface theme, because
+ * that is what the label stock is. Inverting it in dark mode would misrepresent
+ * what prints. */
+.canvas-preview {
+    background: #ffffff;
+    display: block;
+    height: 100%;
+    /* Nearest-neighbour on the browser side too, so a printer dot stays a hard
+     * edged square all the way to the screen. */
+    image-rendering: pixelated;
+    width: 100%;
+}
+
+.canvas-overlay,
+.canvas-input {
+    inset: 0;
+    position: absolute;
+}
+
+.canvas-overlay {
+    height: 100%;
+    pointer-events: none;
+    width: 100%;
+}
+
+.canvas-input {
+    cursor: crosshair;
+}
+
+.object-outline {
+    fill: none;
+    stroke: var(--border-strong);
+    stroke-dasharray: 3 3;
+    stroke-width: 0.5;
+    vector-effect: non-scaling-stroke;
+}
+
+.object-outline-selected {
+    stroke: var(--selection);
+    stroke-dasharray: none;
+    stroke-width: 1.5;
+}
+
+.object-handle {
+    fill: var(--handle);
+    stroke: var(--selection);
+}
+
+/* OBJECT LIST */
+
+.object-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.object-row {
+    align-items: baseline;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    cursor: pointer;
+    display: flex;
+    gap: 6px;
+    padding: 4px 6px;
+}
+
+.object-row:hover {
+    background: var(--surface-sunken);
+}
+
+.object-row.is-selected {
+    background: var(--surface-sunken);
+    border-color: var(--selection);
+}
+
+.object-row.is-hidden {
+    opacity: 0.5;
+}
+
+.object-kind {
+    color: var(--text-muted);
+    flex: none;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    text-transform: uppercase;
+    width: 52px;
+}
+
+.object-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* PROPERTIES */
+
+.fieldset {
+    border-top: 1px solid var(--border);
+    margin-top: 12px;
+    padding-top: 12px;
+}
+
+.fieldset:first-of-type {
+    border-top: none;
+    margin-top: 0;
+    padding-top: 0;
+}
+
+.fieldset-title {
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: var(--gap);
+}
+
+.field {
+    align-items: center;
+    display: grid;
+    gap: var(--gap);
+    grid-template-columns: 90px 1fr;
+    margin-bottom: 6px;
+}
+
+.field-label {
+    color: var(--text-muted);
+    font-size: 12px;
+}
+
+.field-control {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+}
+
+.field-readonly {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 12px;
+}
+
+/* NOTICES */
+
+.notice {
+    align-items: center;
+    display: flex;
+    gap: var(--gap);
+    padding: 8px 12px;
+}
+
+.notice-info {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+}
+
+.notice-problem {
+    background: var(--surface);
+    border-bottom: 2px solid var(--danger);
+    color: var(--danger);
+}
+
+.notice-dismiss {
+    background: none;
+    border: none;
+    color: inherit;
+    cursor: pointer;
+    font-size: 18px;
+    line-height: 1;
+    margin-left: auto;
+    padding: 0 4px;
+}

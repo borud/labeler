@@ -28,14 +28,18 @@ endif
 
 # The Elm application is compiled into pkg/web/dist and embedded into the
 # binary, so the frontend must be built before any Go build.
-ELM_SOURCES := $(shell find web/src -name '*.elm' 2>/dev/null)
-ELM_OUTPUT  := pkg/web/dist/elm.js
+# Everything the frontend build consumes. The static files under web/public are
+# copied verbatim, so a change to index.html or a stylesheet has to retrigger
+# the build just as a change to an .elm file does.
+FRONTEND_SOURCES := $(shell find web/src web/public -type f 2>/dev/null)
+ELM_OUTPUT       := pkg/web/dist/elm.js
 
 .PHONY: all
 .PHONY: build
 .PHONY: build-linux
 .PHONY: frontend
 .PHONY: frontend-clean
+.PHONY: frontend-test
 .PHONY: test
 .PHONY: race-test
 .PHONY: cleantest
@@ -54,7 +58,7 @@ ELM_OUTPUT  := pkg/web/dist/elm.js
 .PHONY: install-deps
 .PHONY: $(BINARIES)
 
-all: vet lint staticcheck test build
+all: vet lint staticcheck test frontend-test build
 
 build: frontend $(BINARIES)
 
@@ -72,13 +76,19 @@ build-linux: frontend
 
 frontend: $(ELM_OUTPUT)
 
-$(ELM_OUTPUT): $(ELM_SOURCES)
+$(ELM_OUTPUT): $(FRONTEND_SOURCES)
 	@if [ -d web/src ]; then \
 		echo "*** frontend" && \
 		mkdir -p pkg/web/dist && \
 		cp -r web/public/. pkg/web/dist/ && \
 		cd web && elm make src/Main.elm --optimize --output=../pkg/web/dist/elm.js; \
 	fi
+
+# The editor's hit testing and drag arithmetic are pure functions precisely so
+# they can be checked here rather than by clicking around.
+frontend-test:
+	@echo "*** $@"
+	@cd web && elm-test
 
 frontend-clean:
 	@echo "*** $@"
@@ -148,3 +158,4 @@ install-deps:
 	@go install github.com/mgechev/revive@latest
 	@go install honnef.co/go/tools/cmd/staticcheck@latest
 	@go install github.com/securego/gosec/v2/cmd/gosec@latest
+	@echo "*** elm and elm-test are also required: brew install elm elm-test"

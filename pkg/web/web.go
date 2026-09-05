@@ -12,6 +12,8 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path"
+	"strings"
 )
 
 //go:embed all:dist
@@ -36,13 +38,18 @@ func Handler(dir string) (http.Handler, error) {
 	return spaHandler{root: sub}, nil
 }
 
-// spaHandler serves static files, falling back to index.html for paths that do
-// not exist.
+// spaHandler serves static files, falling back to index.html for paths that
+// look like navigation.
 //
 // The fallback is what makes client-side routing work: a browser asked to open
-// a deep link sends the whole path to the server, which has no such file. A 404
-// there looks like the application is broken rather than like the router has
-// not run yet.
+// a deep link sends the whole path to the server, which has no such file, and a
+// 404 there looks like the application is broken rather than like the router
+// has not run yet.
+//
+// It applies only to paths with no file extension. Falling back for a missing
+// script or stylesheet would hand the browser an HTML page in its place, and
+// the failure then shows up as a blank screen with no clue where it came from —
+// which is exactly how this rule came to be written.
 type spaHandler struct {
 	root fs.FS
 }
@@ -53,9 +60,14 @@ func (h spaHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		name = "/index.html"
 	}
 
-	if f, err := h.root.Open(name[1:]); err == nil {
+	if f, err := h.root.Open(strings.TrimPrefix(name, "/")); err == nil {
 		f.Close()
 		http.FileServerFS(h.root).ServeHTTP(w, r)
+		return
+	}
+
+	if path.Ext(name) != "" {
+		http.NotFound(w, r)
 		return
 	}
 

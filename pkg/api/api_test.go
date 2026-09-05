@@ -530,3 +530,28 @@ func TestListFonts(t *testing.T) {
 		t.Errorf("families = %v, want them to include %q", families, raster.FamilySans)
 	}
 }
+
+func TestUnderscoreParamsAreNotTemplateSlots(t *testing.T) {
+	// The designer appends a cache-busting value to the preview URL. Without a
+	// reserved namespace it would arrive as a template slot and could collide
+	// with a real one.
+	srv, db := newServer(t)
+	seedMedia(t, db)
+	seedLabel(t, db, textObject("t", "Part {{sku}}"))
+
+	first := do(t, http.MethodGet, srv.URL+"/api/labels/l1/render.png?scale=1&_v=1", nil)
+	firstBody, err := io.ReadAll(first.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+
+	second := do(t, http.MethodGet, srv.URL+"/api/labels/l1/render.png?scale=1&_v=2", nil)
+	secondBody, err := io.ReadAll(second.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+
+	if !bytes.Equal(firstBody, secondBody) {
+		t.Error("a reserved parameter changed the rendered label")
+	}
+}

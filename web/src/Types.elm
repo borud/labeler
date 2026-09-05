@@ -1,0 +1,903 @@
+module Types exposing
+    ( Align(..)
+    , BarcodeData
+    , DitherMode(..)
+    , EllipseData
+    , ImageData
+    , ImageFit(..)
+    , Label
+    , LineData
+    , LineDirection(..)
+    , Media
+    , MediaKind(..)
+    , Object
+    , ObjectId
+    , ParamDef
+    , Printer
+    , QrData
+    , Props(..)
+    , RectData
+    , Rotation(..)
+    , Symbology(..)
+    , TextData
+    , VAlign(..)
+    , alignToString
+    , allSymbologies
+    , decodeLabel
+    , decodeMedia
+    , decodePrinter
+    , dotsToMm
+    , encodeLabel
+    , encodeMedia
+    , encodePrinter
+    , kindOf
+    , mmToDots
+    , nextRotation
+    , rotationToInt
+    , swapsAxes
+    , symbologyToString
+    )
+
+{-| The label document, mirroring the server's model.
+
+The one deliberate difference is `Props`: the server carries seven optional
+payload pointers and validates at runtime that exactly one is set, because Go
+has no way to say it in the type. Here it is a union, so the invalid states
+cannot be represented and no validation is needed.
+
+-}
+
+import Json.Decode as D
+import Json.Encode as E
+
+
+
+-- GEOMETRY
+
+
+{-| Dots per millimetre at a given resolution.
+
+These are the printer firmware's own numbers rather than dpi/25.4. At 203 dpi
+the arithmetic value is 7.992, but the firmware uses 8, and a 50 mm label
+measures exactly 400 dots. The server does the same.
+
+-}
+dotsPerMm : Int -> Float
+dotsPerMm dpi =
+    case dpi of
+        203 ->
+            8
+
+        300 ->
+            11.8
+
+        _ ->
+            toFloat dpi / 25.4
+
+
+{-| Convert millimetres to dots, truncating the way the firmware does.
+-}
+mmToDots : Float -> Int -> Int
+mmToDots mm dpi =
+    truncate (mm * dotsPerMm dpi)
+
+
+{-| Convert dots back to millimetres, for display.
+-}
+dotsToMm : Int -> Int -> Float
+dotsToMm dots dpi =
+    toFloat dots / dotsPerMm dpi
+
+
+{-| The printer renders only right angles, so a free rotation control would let
+the user build labels that cannot print.
+-}
+type Rotation
+    = Rotate0
+    | Rotate90
+    | Rotate180
+    | Rotate270
+
+
+rotationToInt : Rotation -> Int
+rotationToInt rotation =
+    case rotation of
+        Rotate0 ->
+            0
+
+        Rotate90 ->
+            90
+
+        Rotate180 ->
+            180
+
+        Rotate270 ->
+            270
+
+
+rotationFromInt : Int -> Rotation
+rotationFromInt degrees =
+    case degrees of
+        90 ->
+            Rotate90
+
+        180 ->
+            Rotate180
+
+        270 ->
+            Rotate270
+
+        _ ->
+            Rotate0
+
+
+{-| Whether a rotation exchanges an object's width and height.
+-}
+swapsAxes : Rotation -> Bool
+swapsAxes rotation =
+    rotation == Rotate90 || rotation == Rotate270
+
+
+{-| Step to the next right angle. This is the only way the UI changes rotation.
+-}
+nextRotation : Rotation -> Rotation
+nextRotation rotation =
+    case rotation of
+        Rotate0 ->
+            Rotate90
+
+        Rotate90 ->
+            Rotate180
+
+        Rotate180 ->
+            Rotate270
+
+        Rotate270 ->
+            Rotate0
+
+
+
+-- OBJECTS
+
+
+type alias ObjectId =
+    String
+
+
+type alias Object =
+    { id : ObjectId
+    , name : String
+    , x : Int
+    , y : Int
+    , w : Int
+    , h : Int
+    , rotation : Rotation
+    , locked : Bool
+    , hidden : Bool
+    , props : Props
+    }
+
+
+type Props
+    = Text TextData
+    | Rect RectData
+    | Line LineData
+    | Ellipse EllipseData
+    | Image ImageData
+    | Barcode BarcodeData
+    | Qr QrData
+
+
+{-| The discriminator the server expects alongside the payload.
+-}
+kindOf : Props -> String
+kindOf props =
+    case props of
+        Text _ ->
+            "text"
+
+        Rect _ ->
+            "rect"
+
+        Line _ ->
+            "line"
+
+        Ellipse _ ->
+            "ellipse"
+
+        Image _ ->
+            "image"
+
+        Barcode _ ->
+            "barcode"
+
+        Qr _ ->
+            "qr"
+
+
+type Align
+    = AlignLeft
+    | AlignCenter
+    | AlignRight
+
+
+alignToString : Align -> String
+alignToString align =
+    case align of
+        AlignLeft ->
+            "left"
+
+        AlignCenter ->
+            "center"
+
+        AlignRight ->
+            "right"
+
+
+alignFromString : String -> Align
+alignFromString s =
+    case s of
+        "center" ->
+            AlignCenter
+
+        "right" ->
+            AlignRight
+
+        _ ->
+            AlignLeft
+
+
+type VAlign
+    = VAlignTop
+    | VAlignMiddle
+    | VAlignBottom
+
+
+valignToString : VAlign -> String
+valignToString valign =
+    case valign of
+        VAlignTop ->
+            "top"
+
+        VAlignMiddle ->
+            "middle"
+
+        VAlignBottom ->
+            "bottom"
+
+
+valignFromString : String -> VAlign
+valignFromString s =
+    case s of
+        "middle" ->
+            VAlignMiddle
+
+        "bottom" ->
+            VAlignBottom
+
+        _ ->
+            VAlignTop
+
+
+type alias TextData =
+    { content : String
+    , font : String
+    , sizePt : Float
+    , bold : Bool
+    , italic : Bool
+    , align : Align
+    , valign : VAlign
+    , lineSpacing : Float
+    , wrap : Bool
+    , fit : Bool
+    , invert : Bool
+    }
+
+
+type alias RectData =
+    { fill : Bool
+    , thickness : Int
+    , radius : Int
+    }
+
+
+type LineDirection
+    = TopLeftToBottomRight
+    | BottomLeftToTopRight
+
+
+lineDirectionToString : LineDirection -> String
+lineDirectionToString direction =
+    case direction of
+        TopLeftToBottomRight ->
+            "tl-br"
+
+        BottomLeftToTopRight ->
+            "bl-tr"
+
+
+type alias LineData =
+    { thickness : Int
+    , direction : LineDirection
+    }
+
+
+type alias EllipseData =
+    { fill : Bool
+    , thickness : Int
+    }
+
+
+type ImageFit
+    = FitContain
+    | FitCover
+    | FitStretch
+
+
+imageFitToString : ImageFit -> String
+imageFitToString fit =
+    case fit of
+        FitContain ->
+            "contain"
+
+        FitCover ->
+            "cover"
+
+        FitStretch ->
+            "stretch"
+
+
+type DitherMode
+    = DitherThreshold
+    | DitherFloydSteinberg
+
+
+ditherToString : DitherMode -> String
+ditherToString mode =
+    case mode of
+        DitherFloydSteinberg ->
+            "floyd-steinberg"
+
+        DitherThreshold ->
+            "threshold"
+
+
+type alias ImageData =
+    { data : String
+    , fit : ImageFit
+    , dither : DitherMode
+    , threshold : Int
+    , invert : Bool
+    }
+
+
+type Symbology
+    = Code128
+    | Code39
+    | Code93
+    | Ean13
+    | Ean8
+    | UpcA
+    | Itf
+    | Codabar
+    | DataMatrix
+    | Pdf417
+    | Aztec
+
+
+{-| Every symbology the server can render. UPC-E is absent on purpose: there is
+no encoder for it, so offering it would produce a label that cannot print.
+-}
+allSymbologies : List Symbology
+allSymbologies =
+    [ Code128, Code39, Code93, Ean13, Ean8, UpcA, Itf, Codabar, DataMatrix, Pdf417, Aztec ]
+
+
+symbologyToString : Symbology -> String
+symbologyToString symbology =
+    case symbology of
+        Code128 ->
+            "code128"
+
+        Code39 ->
+            "code39"
+
+        Code93 ->
+            "code93"
+
+        Ean13 ->
+            "ean13"
+
+        Ean8 ->
+            "ean8"
+
+        UpcA ->
+            "upca"
+
+        Itf ->
+            "itf"
+
+        Codabar ->
+            "codabar"
+
+        DataMatrix ->
+            "datamatrix"
+
+        Pdf417 ->
+            "pdf417"
+
+        Aztec ->
+            "aztec"
+
+
+symbologyFromString : String -> Symbology
+symbologyFromString s =
+    List.filter (\sym -> symbologyToString sym == s) allSymbologies
+        |> List.head
+        |> Maybe.withDefault Code128
+
+
+type alias BarcodeData =
+    { symbology : Symbology
+    , data : String
+    , moduleDots : Int
+    , showText : Bool
+    , font : String
+    , sizePt : Float
+    }
+
+
+type alias QrData =
+    { data : String
+    , ecc : String
+    , moduleDots : Int
+    }
+
+
+
+-- LABEL
+
+
+type alias ParamDef =
+    { name : String
+    , label : String
+    , default : String
+    }
+
+
+type alias Label =
+    { id : String
+    , name : String
+    , mediaId : String
+    , dpi : Int
+    , widthDots : Int
+    , heightDots : Int
+    , objects : List Object
+    , isTemplate : Bool
+    , params : List ParamDef
+    }
+
+
+type MediaKind
+    = MediaGap
+    | MediaBLine
+    | MediaContinuous
+
+
+mediaKindToString : MediaKind -> String
+mediaKindToString kind =
+    case kind of
+        MediaGap ->
+            "gap"
+
+        MediaBLine ->
+            "bline"
+
+        MediaContinuous ->
+            "continuous"
+
+
+mediaKindFromString : String -> MediaKind
+mediaKindFromString s =
+    case s of
+        "bline" ->
+            MediaBLine
+
+        "continuous" ->
+            MediaContinuous
+
+        _ ->
+            MediaGap
+
+
+type alias Media =
+    { id : String
+    , name : String
+    , widthMm : Float
+    , heightMm : Float
+    , gapMm : Float
+    , offsetMm : Float
+    , kind : MediaKind
+    }
+
+
+type alias Printer =
+    { id : String
+    , name : String
+    , transport : String
+    , dpi : Int
+    , density : Int
+    , speed : Int
+    , direction : Int
+    }
+
+
+
+-- DECODERS
+
+
+decodeLabel : D.Decoder Label
+decodeLabel =
+    D.map8 (\id name mediaId dpi w h objects rest -> Label id name mediaId dpi w h objects rest.isTemplate rest.params)
+        (D.field "id" D.string)
+        (D.field "name" D.string)
+        (D.field "mediaId" D.string)
+        (D.field "dpi" D.int)
+        (D.field "widthDots" D.int)
+        (D.field "heightDots" D.int)
+        (D.field "objects" (D.list decodeObject))
+        (D.map2 (\isTemplate params -> { isTemplate = isTemplate, params = params })
+            (optional "isTemplate" D.bool False)
+            (optional "params" (D.list decodeParam) [])
+        )
+
+
+decodeParam : D.Decoder ParamDef
+decodeParam =
+    D.map3 ParamDef
+        (D.field "name" D.string)
+        (optional "label" D.string "")
+        (optional "default" D.string "")
+
+
+decodeObject : D.Decoder Object
+decodeObject =
+    D.map8 (\id name x y w h rotation rest -> Object id name x y w h rotation rest.locked rest.hidden rest.props)
+        (D.field "id" D.string)
+        (optional "name" D.string "")
+        (D.field "x" D.int)
+        (D.field "y" D.int)
+        (D.field "w" D.int)
+        (D.field "h" D.int)
+        (D.map rotationFromInt (optional "rotation" D.int 0))
+        (D.map3 (\locked hidden props -> { locked = locked, hidden = hidden, props = props })
+            (optional "locked" D.bool False)
+            (optional "hidden" D.bool False)
+            decodeProps
+        )
+
+
+{-| Decode the payload named by the object's kind.
+
+Reading the discriminator rather than trying each payload in turn means a
+malformed object reports which kind failed, instead of "none of these matched".
+
+-}
+decodeProps : D.Decoder Props
+decodeProps =
+    D.field "kind" D.string
+        |> D.andThen
+            (\kind ->
+                case kind of
+                    "text" ->
+                        D.map Text (D.field "text" decodeText)
+
+                    "rect" ->
+                        D.map Rect (D.field "rect" decodeRect)
+
+                    "line" ->
+                        D.map Line (D.field "line" decodeLine)
+
+                    "ellipse" ->
+                        D.map Ellipse (D.field "ellipse" decodeEllipse)
+
+                    "image" ->
+                        D.map Image (D.field "image" decodeImage)
+
+                    "barcode" ->
+                        D.map Barcode (D.field "barcode" decodeBarcode)
+
+                    "qr" ->
+                        D.map Qr (D.field "qr" decodeQr)
+
+                    other ->
+                        D.fail ("unknown object kind: " ++ other)
+            )
+
+
+decodeText : D.Decoder TextData
+decodeText =
+    D.map8 (\content font sizePt bold italic align valign rest -> TextData content font sizePt bold italic align valign rest.lineSpacing rest.wrap rest.fit rest.invert)
+        (optional "content" D.string "")
+        (optional "font" D.string "sans")
+        (optional "sizePt" D.float 12)
+        (optional "bold" D.bool False)
+        (optional "italic" D.bool False)
+        (D.map alignFromString (optional "align" D.string "left"))
+        (D.map valignFromString (optional "valign" D.string "top"))
+        (D.map4 (\lineSpacing wrap fit invert -> { lineSpacing = lineSpacing, wrap = wrap, fit = fit, invert = invert })
+            (optional "lineSpacing" D.float 0)
+            (optional "wrap" D.bool False)
+            (optional "fit" D.bool False)
+            (optional "invert" D.bool False)
+        )
+
+
+decodeRect : D.Decoder RectData
+decodeRect =
+    D.map3 RectData
+        (optional "fill" D.bool False)
+        (optional "thickness" D.int 1)
+        (optional "radius" D.int 0)
+
+
+decodeLine : D.Decoder LineData
+decodeLine =
+    D.map2 LineData
+        (optional "thickness" D.int 1)
+        (D.map
+            (\s ->
+                if s == "bl-tr" then
+                    BottomLeftToTopRight
+
+                else
+                    TopLeftToBottomRight
+            )
+            (optional "direction" D.string "tl-br")
+        )
+
+
+decodeEllipse : D.Decoder EllipseData
+decodeEllipse =
+    D.map2 EllipseData
+        (optional "fill" D.bool False)
+        (optional "thickness" D.int 1)
+
+
+decodeImage : D.Decoder ImageData
+decodeImage =
+    D.map5 ImageData
+        (optional "data" D.string "")
+        (D.map
+            (\s ->
+                case s of
+                    "cover" ->
+                        FitCover
+
+                    "stretch" ->
+                        FitStretch
+
+                    _ ->
+                        FitContain
+            )
+            (optional "fit" D.string "contain")
+        )
+        (D.map
+            (\s ->
+                if s == "floyd-steinberg" then
+                    DitherFloydSteinberg
+
+                else
+                    DitherThreshold
+            )
+            (optional "dither" D.string "threshold")
+        )
+        (optional "threshold" D.int 128)
+        (optional "invert" D.bool False)
+
+
+decodeBarcode : D.Decoder BarcodeData
+decodeBarcode =
+    D.map6 BarcodeData
+        (D.map symbologyFromString (optional "symbology" D.string "code128"))
+        (optional "data" D.string "")
+        (optional "moduleDots" D.int 2)
+        (optional "showText" D.bool False)
+        (optional "font" D.string "sans")
+        (optional "sizePt" D.float 8)
+
+
+decodeQr : D.Decoder QrData
+decodeQr =
+    D.map3 QrData
+        (optional "data" D.string "")
+        (optional "ecc" D.string "M")
+        (optional "moduleDots" D.int 3)
+
+
+decodeMedia : D.Decoder Media
+decodeMedia =
+    D.map7 Media
+        (D.field "id" D.string)
+        (D.field "name" D.string)
+        (D.field "widthMm" D.float)
+        (D.field "heightMm" D.float)
+        (optional "gapMm" D.float 0)
+        (optional "offsetMm" D.float 0)
+        (D.map mediaKindFromString (D.field "kind" D.string))
+
+
+decodePrinter : D.Decoder Printer
+decodePrinter =
+    D.map7 Printer
+        (D.field "id" D.string)
+        (D.field "name" D.string)
+        (D.field "transport" D.string)
+        (optional "dpi" D.int 203)
+        (optional "density" D.int 0)
+        (optional "speed" D.int 0)
+        (optional "direction" D.int 1)
+
+
+{-| A field that may be absent or null, with a fallback.
+
+The server omits zero values, so nearly every field is optional on the way in
+even though it is always present on the way out.
+
+-}
+optional : String -> D.Decoder a -> a -> D.Decoder a
+optional field decoder fallback =
+    D.oneOf
+        [ D.field field decoder
+        , D.succeed fallback
+        ]
+
+
+
+-- ENCODERS
+
+
+encodeLabel : Label -> E.Value
+encodeLabel label =
+    E.object
+        [ ( "id", E.string label.id )
+        , ( "name", E.string label.name )
+        , ( "mediaId", E.string label.mediaId )
+        , ( "dpi", E.int label.dpi )
+        , ( "widthDots", E.int label.widthDots )
+        , ( "heightDots", E.int label.heightDots )
+        , ( "objects", E.list encodeObject label.objects )
+        , ( "isTemplate", E.bool label.isTemplate )
+        , ( "params", E.list encodeParam label.params )
+        ]
+
+
+encodeParam : ParamDef -> E.Value
+encodeParam param =
+    E.object
+        [ ( "name", E.string param.name )
+        , ( "label", E.string param.label )
+        , ( "default", E.string param.default )
+        ]
+
+
+encodeObject : Object -> E.Value
+encodeObject object =
+    E.object
+        ([ ( "id", E.string object.id )
+         , ( "kind", E.string (kindOf object.props) )
+         , ( "name", E.string object.name )
+         , ( "x", E.int object.x )
+         , ( "y", E.int object.y )
+         , ( "w", E.int object.w )
+         , ( "h", E.int object.h )
+         , ( "rotation", E.int (rotationToInt object.rotation) )
+         , ( "locked", E.bool object.locked )
+         , ( "hidden", E.bool object.hidden )
+         ]
+            ++ [ encodeProps object.props ]
+        )
+
+
+encodeProps : Props -> ( String, E.Value )
+encodeProps props =
+    case props of
+        Text data ->
+            ( "text"
+            , E.object
+                [ ( "content", E.string data.content )
+                , ( "font", E.string data.font )
+                , ( "sizePt", E.float data.sizePt )
+                , ( "bold", E.bool data.bold )
+                , ( "italic", E.bool data.italic )
+                , ( "align", E.string (alignToString data.align) )
+                , ( "valign", E.string (valignToString data.valign) )
+                , ( "lineSpacing", E.float data.lineSpacing )
+                , ( "wrap", E.bool data.wrap )
+                , ( "fit", E.bool data.fit )
+                , ( "invert", E.bool data.invert )
+                ]
+            )
+
+        Rect data ->
+            ( "rect"
+            , E.object
+                [ ( "fill", E.bool data.fill )
+                , ( "thickness", E.int data.thickness )
+                , ( "radius", E.int data.radius )
+                ]
+            )
+
+        Line data ->
+            ( "line"
+            , E.object
+                [ ( "thickness", E.int data.thickness )
+                , ( "direction", E.string (lineDirectionToString data.direction) )
+                ]
+            )
+
+        Ellipse data ->
+            ( "ellipse"
+            , E.object
+                [ ( "fill", E.bool data.fill )
+                , ( "thickness", E.int data.thickness )
+                ]
+            )
+
+        Image data ->
+            ( "image"
+            , E.object
+                [ ( "data", E.string data.data )
+                , ( "fit", E.string (imageFitToString data.fit) )
+                , ( "dither", E.string (ditherToString data.dither) )
+                , ( "threshold", E.int data.threshold )
+                , ( "invert", E.bool data.invert )
+                ]
+            )
+
+        Barcode data ->
+            ( "barcode"
+            , E.object
+                [ ( "symbology", E.string (symbologyToString data.symbology) )
+                , ( "data", E.string data.data )
+                , ( "moduleDots", E.int data.moduleDots )
+                , ( "showText", E.bool data.showText )
+                , ( "font", E.string data.font )
+                , ( "sizePt", E.float data.sizePt )
+                ]
+            )
+
+        Qr data ->
+            ( "qr"
+            , E.object
+                [ ( "data", E.string data.data )
+                , ( "ecc", E.string data.ecc )
+                , ( "moduleDots", E.int data.moduleDots )
+                ]
+            )
+
+
+encodeMedia : Media -> E.Value
+encodeMedia media =
+    E.object
+        [ ( "id", E.string media.id )
+        , ( "name", E.string media.name )
+        , ( "widthMm", E.float media.widthMm )
+        , ( "heightMm", E.float media.heightMm )
+        , ( "gapMm", E.float media.gapMm )
+        , ( "offsetMm", E.float media.offsetMm )
+        , ( "kind", E.string (mediaKindToString media.kind) )
+        ]
+
+
+encodePrinter : Printer -> E.Value
+encodePrinter printer =
+    E.object
+        [ ( "id", E.string printer.id )
+        , ( "name", E.string printer.name )
+        , ( "transport", E.string printer.transport )
+        , ( "dpi", E.int printer.dpi )
+        , ( "density", E.int printer.density )
+        , ( "speed", E.int printer.speed )
+        , ( "direction", E.int printer.direction )
+        ]

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/borud/tspl/pkg/model"
 	"github.com/borud/tspl/pkg/printer"
@@ -231,12 +232,17 @@ func (s *Server) resolveMedia(ctx context.Context, label model.Label, dpi int) (
 
 // queryParams returns the query string as template values, dropping the
 // parameters the endpoints use for themselves.
+//
+// Anything starting with an underscore is reserved too. The designer appends a
+// cache-busting value to the preview URL, and without a reserved namespace that
+// would arrive here as a template slot named after whatever the client happened
+// to call it.
 func queryParams(r *http.Request) map[string]string {
 	reserved := map[string]bool{"scale": true, "printer": true}
 
 	params := map[string]string{}
 	for name, values := range r.URL.Query() {
-		if reserved[name] || len(values) == 0 {
+		if reserved[name] || strings.HasPrefix(name, "_") || len(values) == 0 {
 			continue
 		}
 		params[name] = values[0]
