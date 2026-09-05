@@ -34,6 +34,7 @@ module Types exposing
     , mmToDots
     , nextRotation
     , rotationToInt
+    , slotsIn
     , swapsAxes
     , symbologyToString
     )
@@ -456,6 +457,84 @@ type alias QrData =
 
 
 -- LABEL
+
+
+{-| The template slots referenced anywhere in a label, sorted and deduplicated.
+
+Slots are read from the objects rather than from the declared parameters, so a
+field appears the moment the user types {{sku}} and a declared parameter that
+nothing uses can be pointed out.
+
+The syntax matches the server's: {{name}}, optionally spaced, with the name
+limited to word characters so that braces in a JSON payload are left alone.
+
+-}
+slotsIn : Label -> List String
+slotsIn label =
+    label.objects
+        |> List.concatMap (bindableText >> slotNames)
+        |> dedupe
+
+
+bindableText : Object -> String
+bindableText object =
+    case object.props of
+        Text data ->
+            data.content
+
+        Barcode data ->
+            data.data
+
+        Qr data ->
+            data.data
+
+        _ ->
+            ""
+
+
+slotNames : String -> List String
+slotNames text =
+    String.split "{{" text
+        |> List.drop 1
+        |> List.filterMap slotName
+
+
+slotName : String -> Maybe String
+slotName fragment =
+    case String.split "}}" fragment of
+        name :: _ :: _ ->
+            let
+                trimmed =
+                    String.trim name
+            in
+            if trimmed /= "" && String.all isWordChar trimmed then
+                Just trimmed
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+isWordChar : Char -> Bool
+isWordChar c =
+    Char.isAlphaNum c || c == '_'
+
+
+dedupe : List String -> List String
+dedupe names =
+    List.foldl
+        (\name acc ->
+            if List.member name acc then
+                acc
+
+            else
+                name :: acc
+        )
+        []
+        names
+        |> List.sort
 
 
 type alias ParamDef =

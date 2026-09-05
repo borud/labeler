@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Chrome gallery</title>
+    <link rel="stylesheet" href="/styles/main.css">
+    <link rel="stylesheet" href="/styles/components.css">
+    <style>
+        /* The gallery is a review tool, not part of the application, so its own
+         * layout lives here rather than in the shared stylesheets. */
+        .gallery { display: flex; min-height: 100vh; }
+        .pane { background: var(--bg); color: var(--text); flex: 1; padding: 20px; }
+        .pane h1 { font-size: 14px; letter-spacing: .08em; margin-bottom: 16px; text-transform: uppercase; }
+        .cells { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+        .cell { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; }
+        .cell-on-bg { background: var(--bg); }
+        .cell-on-sunken { background: var(--surface-sunken); }
+        .cell-title { color: var(--text-muted); font-size: 10px; letter-spacing: .06em; margin-bottom: 8px; text-transform: uppercase; }
+        .swatches { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+        .swatch { border: 1px solid var(--border-strong); border-radius: 3px; font-size: 9px; height: 34px; padding: 2px; width: 68px; }
+        .forced-focus { outline: 2px solid var(--focus); outline-offset: 1px; }
+    </style>
+</head>
+<body>
+<div class="gallery">
+    <div class="pane" data-theme="light" id="light"></div>
+    <div class="pane" data-theme="dark" id="dark"></div>
+</div>
+<script>
+// Every widget in every state, rendered identically into both theme panes so a
+// colour that vanishes in one of them is visible side by side.
+const cells = [
+    ["Button", `<button class="button">Normal</button>`],
+    ["Button hover", `<button class="button" style="background:var(--surface-sunken)">Hover</button>`],
+    ["Button focused", `<button class="button forced-focus">Focused</button>`],
+    ["Button disabled", `<button class="button" disabled>Disabled</button>`],
+    ["Primary", `<button class="button button-primary">Save</button>`],
+    ["Primary focused", `<button class="button button-primary forced-focus">Save</button>`],
+    ["Primary disabled", `<button class="button button-primary" disabled>Saving…</button>`],
+    ["Danger", `<button class="button button-danger">Delete</button>`],
+    ["Danger disabled", `<button class="button button-danger" disabled>Delete</button>`],
+    ["Dirty", `<button class="button button-primary is-dirty">Save •</button>`],
+
+    ["Checkbox off", `<label class="checkbox"><input type="checkbox"><span>Wrap</span></label>`],
+    ["Checkbox on", `<label class="checkbox"><input type="checkbox" checked><span>Wrap</span></label>`],
+    ["Checkbox focused", `<label class="checkbox forced-focus"><input type="checkbox" checked><span>Wrap</span></label>`],
+    ["Checkbox disabled", `<label class="checkbox"><input type="checkbox" disabled><span>Wrap</span></label>`],
+
+    ["Input", `<input class="input" value="NB-4711">`],
+    ["Input empty", `<input class="input" placeholder="preview value">`],
+    ["Input focused", `<input class="input forced-focus" value="NB-4711">`],
+    ["Input mono", `<input class="input mono" value="file:///dev/usb/lp0">`],
+    ["Textarea", `<textarea class="input input-multiline">Sensor module</textarea>`],
+    ["Select", `<select class="select"><option>Gap</option></select>`],
+    ["Select focused", `<select class="select forced-focus"><option>Gap</option></select>`],
+
+    ["Label name", `<input class="label-name-input" value="Sensor module">`],
+    ["Label name focus", `<input class="label-name-input forced-focus" value="Sensor module">`],
+
+    ["Object row", `<ul class="object-list"><li class="object-row"><span class="object-kind">text</span><span class="object-label">NORBIT</span></li></ul>`],
+    ["Object selected", `<ul class="object-list"><li class="object-row is-selected"><span class="object-kind">qr</span><span class="object-label">https://…</span></li></ul>`],
+    ["Object hidden", `<ul class="object-list"><li class="object-row is-hidden"><span class="object-kind">rect</span><span class="object-label">box</span></li></ul>`],
+
+    ["Field", `<div class="field"><label class="field-label">Width</label><div class="field-control"><input class="input" value="120"></div></div>`],
+    ["Read only", `<div class="field"><label class="field-label">Rotation</label><div class="field-control"><span class="field-readonly">90°</span></div></div>`],
+    ["Hint", `<p class="hint">Width follows the data.</p>`],
+    ["Badge", `<span class="badge">template</span>`],
+
+    ["Notice info", `<div class="notice notice-info">Saved.<button class="notice-dismiss">×</button></div>`],
+    ["Notice problem", `<div class="notice notice-problem">Could not print.<button class="notice-dismiss">×</button></div>`],
+    ["Loading", `<div class="loading">Loading…</div>`],
+    ["Failure", `<div class="failure"><p>could not reach the server</p></div>`],
+
+    ["Table", `<table class="table"><thead><tr><th>Name</th><th>Size</th></tr></thead><tbody><tr><td>50 × 40</td><td class="numeric">400 × 320</td></tr></tbody></table>`],
+
+    // The canvas overlay is the one place chrome sits on the label itself,
+    // which is always white regardless of theme.
+    ["Canvas overlay", `
+        <div class="canvas-stage" style="width:130px;height:90px">
+            <div class="canvas-preview" style="height:100%"></div>
+            <svg class="canvas-overlay" viewBox="0 0 130 90" preserveAspectRatio="none">
+                <rect class="object-outline" x="8" y="8" width="50" height="30"></rect>
+                <rect class="object-outline object-outline-selected" x="70" y="45" width="50" height="35"></rect>
+                <rect class="object-handle" x="65" y="40" width="10" height="10" stroke-width="1"></rect>
+                <rect class="object-handle" x="115" y="40" width="10" height="10" stroke-width="1"></rect>
+                <rect class="object-handle" x="65" y="75" width="10" height="10" stroke-width="1"></rect>
+                <rect class="object-handle" x="115" y="75" width="10" height="10" stroke-width="1"></rect>
+            </svg>
+        </div>`],
+];
+
+const surfaces = ["", "cell-on-bg", "cell-on-sunken"];
+
+for (const pane of document.querySelectorAll(".pane")) {
+    const theme = pane.dataset.theme;
+    let html = `<h1>${theme}</h1><div class="cells">`;
+    for (const [title, markup] of cells) {
+        // Each widget is shown on all three surfaces it can land on, since a
+        // border that reads on one can disappear on another.
+        for (const surface of surfaces) {
+            html += `<div class="cell ${surface}"><div class="cell-title">${title}</div>${markup}</div>`;
+        }
+    }
+    html += `</div>`;
+    pane.innerHTML = html;
+}
+</script>
+</body>
+</html>

@@ -6,15 +6,19 @@ module Model exposing
     , Model
     , Notice
     , NoticeKind(..)
+    , Forms
     , Page(..)
     , applyDrag
     , boundsOf
     , editorOf
+    , emptyForms
     , handleAt
     , handlePositions
+    , handleScreenSize
     , handleSize
     , hitTest
     , mapEditor
+    , mapForms
     , newEditor
     , selectedObject
     )
@@ -24,6 +28,7 @@ module Model exposing
 
 import Api exposing (RemoteData(..))
 import Browser.Navigation as Nav
+import Dict exposing (Dict)
 import Types exposing (Label, Media, Object, ObjectId, Printer)
 
 
@@ -41,6 +46,40 @@ type alias Model =
 type Page
     = Browsing
     | Editing Editor
+    | Settings Forms
+
+
+{-| Half-typed input for the settings forms.
+
+Fields are kept as strings until the user submits. Parsing on every keystroke
+would fight them as they clear a number to type a new one.
+
+-}
+type alias Forms =
+    { mediaName : String
+    , mediaWidth : String
+    , mediaHeight : String
+    , mediaGap : String
+    , mediaKind : Types.MediaKind
+    , printerName : String
+    , printerTransport : String
+    , printerDensity : String
+    , printerSpeed : String
+    }
+
+
+emptyForms : Forms
+emptyForms =
+    { mediaName = ""
+    , mediaWidth = ""
+    , mediaHeight = ""
+    , mediaGap = "3"
+    , mediaKind = Types.MediaGap
+    , printerName = ""
+    , printerTransport = "file:///dev/usb/lp0"
+    , printerDensity = "8"
+    , printerSpeed = "4"
+    }
 
 
 type NoticeKind
@@ -68,6 +107,7 @@ type alias Editor =
     , previewNonce : Int
     , saving : Bool
     , dirty : Bool
+    , previewParams : Dict String String
     }
 
 
@@ -80,7 +120,18 @@ newEditor label =
     , previewNonce = 0
     , saving = False
     , dirty = False
+    , previewParams = defaultParams label
     }
+
+
+{-| Start a template preview from its declared defaults, so an unfilled template
+still renders something recognisable rather than a label full of gaps.
+-}
+defaultParams : Label -> Dict String String
+defaultParams label =
+    label.params
+        |> List.map (\p -> ( p.name, p.default ))
+        |> Dict.fromList
 
 
 editorOf : Model -> Maybe Editor
@@ -89,7 +140,7 @@ editorOf model =
         Editing editor ->
             Just editor
 
-        Browsing ->
+        _ ->
             Nothing
 
 
@@ -99,7 +150,17 @@ mapEditor f model =
         Editing editor ->
             { model | page = Editing (f editor) }
 
-        Browsing ->
+        _ ->
+            model
+
+
+mapForms : (Forms -> Forms) -> Model -> Model
+mapForms f model =
+    case model.page of
+        Settings forms ->
+            { model | page = Settings (f forms) }
+
+        _ ->
             model
 
 
@@ -145,15 +206,28 @@ type alias Drag =
     }
 
 
-{-| The size of a resize handle, in dots.
+{-| The size of a resize handle on screen, in pixels.
 
-Handles are hit-tested in label coordinates, so a handle must stay large enough
-to grab at low magnification. This is generous on purpose.
+A handle is a screen affordance, not part of the label, so its size is fixed in
+pixels rather than in dots. Sizing it in dots would make it grow with the zoom
+until it swallowed the object it belongs to.
 
 -}
-handleSize : Int
-handleSize =
-    10
+handleScreenSize : Int
+handleScreenSize =
+    12
+
+
+{-| The handle size in label dots at a given magnification.
+
+Both the drawing and the hit test go through this, so what the user sees and
+what they can grab are the same thing by construction. The floor keeps a handle
+grabbable at high zoom, where a pixel is a fraction of a dot.
+
+-}
+handleSize : Int -> Int
+handleSize scale =
+    max 3 (handleScreenSize // max 1 scale)
 
 
 {-| The footprint an object occupies on the label.
@@ -187,11 +261,14 @@ handlePositions object =
 
 {-| The handle under a point, if any.
 -}
-handleAt : Object -> Int -> Int -> Maybe Handle
-handleAt object x y =
+handleAt : Int -> Object -> Int -> Int -> Maybe Handle
+handleAt scale object x y =
     let
+        reach =
+            handleSize scale // 2 + 1
+
         near ( _, hx, hy ) =
-            abs (x - hx) <= handleSize // 2 && abs (y - hy) <= handleSize // 2
+            abs (x - hx) <= reach && abs (y - hy) <= reach
     in
     handlePositions object
         |> find near

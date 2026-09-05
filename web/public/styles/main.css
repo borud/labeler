@@ -18,8 +18,16 @@
     --accent-text: #ffffff;
     --danger: #a32020;
     --selection: #1f5fbf;
-    --handle: #ffffff;
     --focus: #1f5fbf;
+
+    /* Chrome drawn on the label itself. The label is always white, whatever
+     * the interface theme, so these must not follow the theme: a handle filled
+     * with the dark theme's surface colour turns into a black block competing
+     * with the label's own ink.
+     */
+    --canvas-select: #0f4fa8;
+    --canvas-guide: #6b7280;
+    --canvas-handle-fill: #ffffff;
 
     --radius: 4px;
     --gap: 8px;
@@ -27,8 +35,14 @@
     --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
+/* The dark palette is defined once and applied three ways: by the system
+ * preference, by an explicit data-theme on the root, and by a data-theme on any
+ * container. The last is what lets a review gallery show both themes side by
+ * side, which is the only reliable way to catch a colour that vanishes in one
+ * of them.
+ */
 @media (prefers-color-scheme: dark) {
-    :root {
+    :root:not([data-theme="light"]) {
         --bg: #16181d;
         --surface: #1e2127;
         --surface-sunken: #14161a;
@@ -39,10 +53,22 @@
         --accent: #5b9dff;
         --accent-text: #0d1117;
         --danger: #ff7b72;
-        --selection: #5b9dff;
-        --handle: #0d1117;
         --focus: #5b9dff;
     }
+}
+
+[data-theme="dark"] {
+    --bg: #16181d;
+    --surface: #1e2127;
+    --surface-sunken: #14161a;
+    --border: #343943;
+    --border-strong: #545b68;
+    --text: #e8eaee;
+    --text-muted: #9aa1ad;
+    --accent: #5b9dff;
+    --accent-text: #0d1117;
+    --danger: #ff7b72;
+    --focus: #5b9dff;
 }
 
 * {
@@ -101,10 +127,15 @@ p {
 }
 
 /* Anything focused must be obviously focused. Keyboard users are the ones most
- * likely to be laying out a label field by field. */
+ * likely to be laying out a label field by field.
+ *
+ * The offset matters on filled controls, where the ring is the same colour as
+ * the fill: without a gap of background between them the ring merges into the
+ * button and reads as nothing at all.
+ */
 :focus-visible {
     outline: 2px solid var(--focus);
-    outline-offset: 1px;
+    outline-offset: 2px;
 }
 
 /* BROWSE */

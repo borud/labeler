@@ -1,7 +1,11 @@
 module Api exposing
     ( RemoteData(..)
     , createLabel
+    , createMedia
+    , createPrinter
     , deleteLabel
+    , deleteMedia
+    , deletePrinter
     , errorToString
     , fromResult
     , getLabel
@@ -19,6 +23,7 @@ module Api exposing
 {-| HTTP access to the label designer's API.
 -}
 
+import Dict exposing (Dict)
 import Http
 import Json.Decode as D
 import Json.Encode as E
@@ -132,6 +137,34 @@ listMedia toMsg =
         }
 
 
+createMedia : Media -> (Result Http.Error Media -> msg) -> Cmd msg
+createMedia media toMsg =
+    Http.post
+        { url = Url.absolute [ "api", "media" ] []
+        , body = Http.jsonBody (Types.encodeMedia media)
+        , expect = Http.expectJson toMsg Types.decodeMedia
+        }
+
+
+deleteMedia : String -> (Result Http.Error () -> msg) -> Cmd msg
+deleteMedia id toMsg =
+    request "DELETE" (Url.absolute [ "api", "media", id ] []) Http.emptyBody (Http.expectWhatever toMsg)
+
+
+createPrinter : Printer -> (Result Http.Error Printer -> msg) -> Cmd msg
+createPrinter printer toMsg =
+    Http.post
+        { url = Url.absolute [ "api", "printers" ] []
+        , body = Http.jsonBody (Types.encodePrinter printer)
+        , expect = Http.expectJson toMsg Types.decodePrinter
+        }
+
+
+deletePrinter : String -> (Result Http.Error () -> msg) -> Cmd msg
+deletePrinter id toMsg =
+    request "DELETE" (Url.absolute [ "api", "printers", id ] []) Http.emptyBody (Http.expectWhatever toMsg)
+
+
 listPrinters : (Result Http.Error (List Printer) -> msg) -> Cmd msg
 listPrinters toMsg =
     Http.get
@@ -148,8 +181,8 @@ listFonts toMsg =
         }
 
 
-printLabel : String -> String -> Int -> Int -> (Result Http.Error () -> msg) -> Cmd msg
-printLabel labelId printerId sets copies toMsg =
+printLabel : String -> String -> Int -> Int -> Dict String String -> (Result Http.Error () -> msg) -> Cmd msg
+printLabel labelId printerId sets copies params toMsg =
     Http.post
         { url = Url.absolute [ "api", "labels", labelId, "print" ] []
         , body =
@@ -158,6 +191,7 @@ printLabel labelId printerId sets copies toMsg =
                     [ ( "printerId", E.string printerId )
                     , ( "sets", E.int sets )
                     , ( "copies", E.int copies )
+                    , ( "params", E.dict identity E.string params )
                     ]
                 )
         , expect = Http.expectWhatever toMsg
@@ -171,12 +205,13 @@ label's address does not change when its contents do, so without something that
 varies the preview would stay on the first render forever.
 
 -}
-previewUrl : String -> Int -> Int -> String
-previewUrl labelId scale nonce =
+previewUrl : String -> Int -> Int -> Dict String String -> String
+previewUrl labelId scale nonce params =
     Url.absolute [ "api", "labels", labelId, "render.png" ]
-        [ Url.int "scale" scale
-        , Url.int "_v" nonce
-        ]
+        (Url.int "scale" scale
+            :: Url.int "_v" nonce
+            :: List.map (\( name, value ) -> Url.string name value) (Dict.toList params)
+        )
 
 
 tsplUrl : String -> String

@@ -6,6 +6,7 @@ module Update exposing (Msg(..), init, update)
 import Api exposing (RemoteData(..))
 import Browser
 import Browser.Navigation as Nav
+import Dict
 import Http
 import Model exposing (Drag, DragMode(..), Editor, Handle, Model, NoticeKind(..), Page(..))
 import Route
@@ -44,6 +45,19 @@ type Msg
     | PointerDown Int Int
     | PointerMove Int Int
     | PointerUp
+      -- templates
+    | SetTemplate Bool
+    | SetPreviewParam String String
+    | DeclareSlots
+      -- settings
+    | SetForm (Model.Forms -> Model.Forms)
+    | SubmitMedia
+    | MediaCreated (Result Http.Error Media)
+    | RemoveMedia String
+    | SubmitPrinter
+    | PrinterCreated (Result Http.Error Printer)
+    | RemovePrinter String
+    | SettingsChanged (Result Http.Error ())
       -- printing
     | Print String
     | Printed (Result Http.Error ())
@@ -89,6 +103,11 @@ goTo route model =
         Route.Browse ->
             ( { model | page = Browsing }, Api.listLabels GotLabels )
 
+        Route.Settings ->
+            ( { model | page = Settings Model.emptyForms }
+            , Cmd.batch [ Api.listMedia GotMedia, Api.listPrinters GotPrinters ]
+            )
+
         Route.Editor id ->
             case model.page of
                 Editing editor ->
@@ -98,7 +117,7 @@ goTo route model =
                     else
                         ( model, Api.getLabel id GotLabel )
 
-                Browsing ->
+                _ ->
                     ( model, Api.getLabel id GotLabel )
 
 
@@ -218,10 +237,84 @@ update msg model =
         PointerUp ->
             ( Model.mapEditor endDrag model |> refreshPreview, Cmd.none )
 
+        SetTemplate isTemplate ->
+            ( Model.mapEditor (\e -> { e | label = withTemplate isTemplate e.label }) model |> touched
+            , Cmd.none
+            )
+
+        SetPreviewParam name value ->
+            ( Model.mapEditor
+                (\e -> { e | previewParams = Dict.insert name value e.previewParams })
+                model
+                |> refreshPreview
+            , Cmd.none
+            )
+
+        DeclareSlots ->
+            ( Model.mapEditor declareSlots model |> touched, Cmd.none )
+
+        SetForm f ->
+            ( Model.mapForms f model, Cmd.none )
+
+        SubmitMedia ->
+            case model.page of
+                Settings forms ->
+                    case mediaFromForm forms of
+                        Ok media ->
+                            ( model, Api.createMedia media MediaCreated )
+
+                        Err message ->
+                            ( problem model message, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        MediaCreated (Ok _) ->
+            ( Model.mapForms (\f -> { f | mediaName = "", mediaWidth = "", mediaHeight = "" }) model
+                |> info "Stock added."
+            , Api.listMedia GotMedia
+            )
+
+        MediaCreated (Err err) ->
+            ( problem model ("Could not add the stock: " ++ Api.errorToString err), Cmd.none )
+
+        RemoveMedia id ->
+            ( model, Api.deleteMedia id SettingsChanged )
+
+        SubmitPrinter ->
+            case model.page of
+                Settings forms ->
+                    case printerFromForm forms of
+                        Ok printer ->
+                            ( model, Api.createPrinter printer PrinterCreated )
+
+                        Err message ->
+                            ( problem model message, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        PrinterCreated (Ok _) ->
+            ( Model.mapForms (\f -> { f | printerName = "" }) model |> info "Printer added."
+            , Api.listPrinters GotPrinters
+            )
+
+        PrinterCreated (Err err) ->
+            ( problem model ("Could not add the printer: " ++ Api.errorToString err), Cmd.none )
+
+        RemovePrinter id ->
+            ( model, Api.deletePrinter id SettingsChanged )
+
+        SettingsChanged (Ok ()) ->
+            ( model, Cmd.batch [ Api.listMedia GotMedia, Api.listPrinters GotPrinters ] )
+
+        SettingsChanged (Err err) ->
+            ( problem model ("Could not apply the change: " ++ Api.errorToString err), Cmd.none )
+
         Print printerId ->
             case Model.editorOf model of
                 Just editor ->
-                    ( model, Api.printLabel editor.label.id printerId 1 1 Printed )
+                    ( model, Api.printLabel editor.label.id printerId 1 1 editor.previewParams Printed )
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -364,7 +457,7 @@ own edge and would otherwise always lose.
 -}
 startDrag : Int -> Int -> Editor -> Editor
 startDrag x y editor =
-    case Model.selectedObject editor |> Maybe.andThen (\o -> Maybe.map (Tuple.pair o) (Model.handleAt o x y)) of
+    case Model.selectedObject editor |> Maybe.andThen (\o -> Maybe.map (Tuple.pair o) (Model.handleAt editor.scale o x y)) of
         Just ( object, handle ) ->
             { editor | drag = Just (Drag object.id (Resizing handle) x y object) }
 
@@ -416,6 +509,94 @@ mapObjects f label =
 withName : String -> Label -> Label
 withName name label =
     { label | name = name }
+
+
+withTemplate : Bool -> Label -> Label
+withTemplate isTemplate label =
+    { label | isTemplate = isTemplate }
+
+
+{-| Declare every slot the label actually uses, keeping the defaults already
+set for the ones that were declared before.
+-}
+declareSlots : Editor -> Editor
+declareSlots editor =
+    let
+        existing =
+            editor.label.params
+                |> List.map (\p -> ( p.name, p ))
+                |> Dict.fromList
+
+        declared =
+            Types.slotsIn editor.label
+                |> List.map
+                    (\name ->
+                        Dict.get name existing
+                            |> Maybe.withDefault { name = name, label = "", default = "" }
+                    )
+
+        label =
+            editor.label
+    in
+    { editor | label = { label | params = declared } }
+
+
+{-| Read a media definition out of the settings form.
+
+Validation happens here rather than in the view so that the message the user
+sees names the field, instead of the server rejecting the whole request with a
+constraint they cannot see.
+
+-}
+mediaFromForm : Model.Forms -> Result String Media
+mediaFromForm forms =
+    let
+        number name raw =
+            case String.toFloat (String.trim raw) of
+                Just value ->
+                    Ok value
+
+                Nothing ->
+                    Err (name ++ " must be a number, in millimetres")
+    in
+    if String.trim forms.mediaName == "" then
+        Err "The stock needs a name"
+
+    else
+        Result.map3
+            (\width height gap ->
+                { id = ""
+                , name = String.trim forms.mediaName
+                , widthMm = width
+                , heightMm = height
+                , gapMm = gap
+                , offsetMm = 0
+                , kind = forms.mediaKind
+                }
+            )
+            (number "Width" forms.mediaWidth)
+            (number "Height" forms.mediaHeight)
+            (number "Gap" forms.mediaGap)
+
+
+printerFromForm : Model.Forms -> Result String Printer
+printerFromForm forms =
+    if String.trim forms.printerName == "" then
+        Err "The printer needs a name"
+
+    else if not (String.contains "://" forms.printerTransport) then
+        Err "The transport must be a URL, such as file:///dev/usb/lp0 or tcp://printer.local:9100"
+
+    else
+        Ok
+            { id = ""
+            , name = String.trim forms.printerName
+            , transport = String.trim forms.printerTransport
+            , dpi = 203
+            , density = Maybe.withDefault 8 (String.toInt forms.printerDensity)
+            , speed = Maybe.withDefault 4 (String.toInt forms.printerSpeed)
+            , direction = 1
+            }
 
 
 blankLabel : String -> Label

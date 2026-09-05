@@ -4,9 +4,10 @@ module View.Components.Properties exposing (view)
 -}
 
 import Api exposing (RemoteData(..))
-import Html exposing (Html, div, h2, input, label, option, p, select, span, text, textarea)
+import Dict
+import Html exposing (Html, button, div, h2, input, label, option, p, select, span, text, textarea)
 import Html.Attributes as Attr exposing (checked, class, step, type_, value)
-import Html.Events exposing (onCheck, onInput)
+import Html.Events exposing (onCheck, onClick, onInput)
 import Model exposing (Editor, Model)
 import Types exposing (BarcodeData, EllipseData, LineData, Object, Props(..), QrData, RectData, TextData)
 import Update exposing (Msg(..))
@@ -14,19 +15,80 @@ import Update exposing (Msg(..))
 
 view : Model -> Editor -> Html Msg
 view model editor =
-    case Model.selectedObject editor of
-        Nothing ->
-            div []
-                [ h2 [ class "sidebar-title" ] [ text "Properties" ]
-                , p [ class "hint" ] [ text "Select an object on the label." ]
-                ]
+    div []
+        [ h2 [ class "sidebar-title" ] [ text "Properties" ]
+        , case Model.selectedObject editor of
+            Nothing ->
+                p [ class "hint" ] [ text "Select an object on the label." ]
 
-        Just object ->
-            div []
-                [ h2 [ class "sidebar-title" ] [ text "Properties" ]
-                , geometry editor object
-                , propsFields model object
-                ]
+            Just object ->
+                div []
+                    [ geometry editor object
+                    , propsFields model object
+                    ]
+        , template editor
+        ]
+
+
+{-| The template panel.
+
+Slots are discovered from the label's own content, so a field appears as soon as
+the user types {{sku}} anywhere. Typing a value here re-renders the preview with
+it bound, which is the only way to see what a template will actually look like
+filled in.
+
+-}
+template : Editor -> Html Msg
+template editor =
+    let
+        slots =
+            Types.slotsIn editor.label
+
+        declared =
+            List.map .name editor.label.params
+
+        undeclared =
+            List.filter (\name -> not (List.member name declared)) slots
+    in
+    fieldset "Template"
+        (row "Is a template"
+            [ checkbox "Template" editor.label.isTemplate SetTemplate ]
+            :: (if List.isEmpty slots then
+                    [ p [ class "hint" ]
+                        [ text "Write {{name}} in any text, barcode or QR value to add a field." ]
+                    ]
+
+                else
+                    List.map (slotField editor) slots
+                        ++ [ declareButton undeclared ]
+               )
+        )
+
+
+slotField : Editor -> String -> Html Msg
+slotField editor name =
+    row name
+        [ input
+            [ class "input"
+            , value (Maybe.withDefault "" (Dict.get name editor.previewParams))
+            , Attr.placeholder "preview value"
+            , onInput (SetPreviewParam name)
+            ]
+            []
+        ]
+
+
+declareButton : List String -> Html Msg
+declareButton undeclared =
+    if List.isEmpty undeclared then
+        p [ class "hint" ] [ text "Values here are for the preview and for printing." ]
+
+    else
+        div []
+            [ button [ class "button", onClick DeclareSlots ] [ text "Save these as fields" ]
+            , p [ class "hint" ]
+                [ text ("Not yet saved on the label: " ++ String.join ", " undeclared) ]
+            ]
 
 
 

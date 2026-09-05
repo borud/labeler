@@ -4,8 +4,8 @@ module View.Pages.Browse exposing (view)
 -}
 
 import Api exposing (RemoteData(..))
-import Html exposing (Html, button, div, h1, h2, li, p, span, text, ul)
-import Html.Attributes exposing (class, disabled, title)
+import Html exposing (Html, a, button, div, h1, h2, li, p, span, text, ul)
+import Html.Attributes exposing (class, href, title)
 import Html.Events exposing (onClick)
 import Model exposing (Model)
 import Types exposing (Label, Media)
@@ -19,6 +19,8 @@ view model =
         [ div [ class "browse-header" ]
             [ h1 [] [ text "Labels" ]
             , newLabelControls model
+            , div [ class "toolbar-spacer" ] []
+            , a [ class "button", href "/settings" ] [ text "Settings" ]
             ]
         , Remote.view model.labels viewLabels
         ]

@@ -168,17 +168,32 @@ handles =
                         ]
         , test "is found at its corner" <|
             \_ ->
-                Model.handleAt (box "a" 10 20 100 50) 110 70
+                Model.handleAt 1 (box "a" 10 20 100 50) 110 70
                     |> Expect.equal (Just SouthEast)
         , test "is found slightly off its corner" <|
             \_ ->
                 -- A handle has to be grabbable at low magnification, where one
                 -- dot is one screen pixel.
-                Model.handleAt (box "a" 10 20 100 50) 112 68
+                Model.handleAt 1 (box "a" 10 20 100 50) 112 68
                     |> Expect.equal (Just SouthEast)
+        , test "shrinks in label dots as the view magnifies" <|
+            \_ ->
+                -- The handle is a fixed size on screen, so at 6x it covers far
+                -- fewer dots. Drawing and hit testing share this, which is what
+                -- keeps what you see and what you can grab the same thing.
+                Expect.all
+                    [ \_ -> Expect.equal (Model.handleSize 1) Model.handleScreenSize
+                    , \_ -> Expect.lessThan (Model.handleSize 1) (Model.handleSize 6)
+                    , \_ -> Expect.atLeast 3 (Model.handleSize 100)
+                    ]
+                    ()
+        , test "at high magnification a far away point misses" <|
+            \_ ->
+                Model.handleAt 6 (box "a" 10 20 100 50) 118 78
+                    |> Expect.equal Nothing
         , test "is not found in the middle of the object" <|
             \_ ->
-                Model.handleAt (box "a" 10 20 100 50) 60 45
+                Model.handleAt 1 (box "a" 10 20 100 50) 60 45
                     |> Expect.equal Nothing
         ]
 

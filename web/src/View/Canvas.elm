@@ -50,7 +50,7 @@ view editor =
             ]
             [ img
                 [ class "canvas-preview"
-                , Attr.src (Api.previewUrl label.id editor.scale editor.previewNonce)
+                , Attr.src (Api.previewUrl label.id editor.scale editor.previewNonce editor.previewParams)
                 , Attr.alt "Label preview"
                 , Attr.width pixelWidth
                 , Attr.height pixelHeight
@@ -117,7 +117,7 @@ handle : Editor -> ( Handle, Int, Int ) -> Svg Msg
 handle editor ( _, x, y ) =
     let
         size =
-            Model.handleSize
+            Model.handleSize editor.scale
     in
     Svg.rect
         [ SvgAttr.class "object-handle"
@@ -125,10 +125,6 @@ handle editor ( _, x, y ) =
         , SvgAttr.y (String.fromInt (y - size // 2))
         , SvgAttr.width (String.fromInt size)
         , SvgAttr.height (String.fromInt size)
-
-        -- The stroke is in label dots like everything else in the viewBox, so
-        -- it has to shrink as the view magnifies or it swamps the handle.
-        , SvgAttr.strokeWidth (String.fromFloat (2 / toFloat editor.scale))
         ]
         []
 

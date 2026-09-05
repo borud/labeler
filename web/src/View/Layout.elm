@@ -11,6 +11,7 @@ import Model exposing (Model, NoticeKind(..), Page(..))
 import Update exposing (Msg(..))
 import View.Pages.Browse as Browse
 import View.Pages.Editor as EditorPage
+import View.Pages.Settings as SettingsPage
 
 
 view : Model -> Html Msg
@@ -23,6 +24,9 @@ view model =
 
             Editing editor ->
                 EditorPage.view model editor
+
+            Settings forms ->
+                SettingsPage.view model forms
         ]
 
 

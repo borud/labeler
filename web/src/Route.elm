@@ -15,6 +15,7 @@ import Url.Parser as Parser exposing ((</>), Parser, oneOf, s, string, top)
 type Route
     = Browse
     | Editor String
+    | Settings
 
 
 fromUrl : Url -> Route
@@ -26,6 +27,7 @@ parser : Parser (Route -> a) a
 parser =
     oneOf
         [ Parser.map Browse top
+        , Parser.map Settings (s "settings")
         , Parser.map Editor (s "labels" </> string)
         ]
 
@@ -38,3 +40,6 @@ toPath route =
 
         Editor id ->
             "/labels/" ++ id
+
+        Settings ->
+            "/settings"

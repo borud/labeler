@@ -19,9 +19,18 @@
     background: var(--surface-sunken);
 }
 
+/* Disabled has to read as disabled and still be legible. Fading to 45% took the
+ * danger colour down to a pink that could barely be seen on white. */
 .button:disabled {
+    color: var(--text-muted);
     cursor: default;
-    opacity: 0.45;
+    opacity: 0.7;
+}
+
+.button-primary:disabled {
+    background: var(--surface-sunken);
+    border-color: var(--border);
+    color: var(--text-muted);
 }
 
 .button-primary {
@@ -50,6 +59,12 @@
     width: 100%;
 }
 
+.input::placeholder,
+.select::placeholder {
+    color: var(--text-muted);
+    opacity: 1;
+}
+
 .input-multiline {
     font-family: var(--font-mono);
     min-height: 56px;
@@ -69,6 +84,13 @@
     height: 15px;
     margin: 0;
     width: 15px;
+}
+
+/* Disabling the input alone leaves its label at full strength, so the control
+ * still reads as available. The label has to dim with it. */
+.checkbox:has(input:disabled) {
+    color: var(--text-muted);
+    cursor: default;
 }
 
 /* TOOLBAR */
@@ -164,23 +186,30 @@
     cursor: crosshair;
 }
 
+/* Object outlines sit on the label, which is always white. They use the fixed
+ * canvas colours rather than the theme's, and are drawn with a non-scaling
+ * stroke so a guide stays one hairline wide at every magnification instead of
+ * growing into the artwork. */
 .object-outline {
     fill: none;
-    stroke: var(--border-strong);
-    stroke-dasharray: 3 3;
-    stroke-width: 0.5;
+    stroke: var(--canvas-guide);
+    stroke-dasharray: 4 3;
+    stroke-width: 1;
     vector-effect: non-scaling-stroke;
 }
 
 .object-outline-selected {
-    stroke: var(--selection);
+    stroke: var(--canvas-select);
     stroke-dasharray: none;
-    stroke-width: 1.5;
+    stroke-width: 2;
 }
 
+/* A light fill with a coloured border, so a handle reads as something to grab
+ * rather than as more of the label's ink. */
 .object-handle {
-    fill: var(--handle);
-    stroke: var(--selection);
+    fill: var(--canvas-handle-fill);
+    stroke: var(--canvas-select);
+    vector-effect: non-scaling-stroke;
 }
 
 /* OBJECT LIST */
@@ -304,4 +333,84 @@
     line-height: 1;
     margin-left: auto;
     padding: 0 4px;
+}
+
+/* SETTINGS */
+
+.settings {
+    overflow: auto;
+    padding: 24px;
+}
+
+.settings-section {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    margin-bottom: 20px;
+    max-width: 900px;
+    padding: 16px;
+}
+
+.table {
+    border-collapse: collapse;
+    margin-bottom: 16px;
+    width: 100%;
+}
+
+.table th {
+    border-bottom: 1px solid var(--border);
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    padding: 4px 8px;
+    text-align: left;
+    text-transform: uppercase;
+}
+
+.table td {
+    border-bottom: 1px solid var(--border);
+    padding: 6px 8px;
+}
+
+.table .numeric {
+    font-family: var(--font-mono);
+    font-size: 12px;
+}
+
+.table .row-actions {
+    text-align: right;
+    width: 1%;
+}
+
+.mono {
+    font-family: var(--font-mono);
+    font-size: 12px;
+}
+
+.inline-form {
+    align-items: end;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--gap);
+}
+
+.inline-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 110px;
+}
+
+.inline-field .input,
+.inline-field .select {
+    width: auto;
+}
+
+.help-list {
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 1.7;
+    margin: 12px 0 0;
+    padding-left: 18px;
 }
