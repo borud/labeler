@@ -163,19 +163,31 @@ type Symbology string
 // The supported symbologies. Raster-first rendering means this set is bounded
 // by the barcode library rather than by what the printer implements natively.
 const (
-	Code128    Symbology = "code128"
-	Code39     Symbology = "code39"
-	Code93     Symbology = "code93"
-	EAN13      Symbology = "ean13"
-	EAN8       Symbology = "ean8"
+	Code128 Symbology = "code128"
+	Code39  Symbology = "code39"
+	Code93  Symbology = "code93"
+	EAN13   Symbology = "ean13"
+	EAN8    Symbology = "ean8"
+	// UPCA is encoded as an EAN-13 with a leading zero, which produces
+	// identical bars. UPC-E has no encoder available and is deliberately
+	// absent rather than offered and broken.
 	UPCA       Symbology = "upca"
-	UPCE       Symbology = "upce"
 	ITF        Symbology = "itf"
 	Codabar    Symbology = "codabar"
 	DataMatrix Symbology = "datamatrix"
 	PDF417     Symbology = "pdf417"
 	Aztec      Symbology = "aztec"
 )
+
+// TwoDimensional reports whether the symbology is a matrix code, whose height
+// is decided by the data rather than chosen by the user.
+func (s Symbology) TwoDimensional() bool {
+	switch s {
+	case DataMatrix, PDF417, Aztec:
+		return true
+	}
+	return false
+}
 
 // BarcodeProps is the payload of a KindBarcode object.
 //

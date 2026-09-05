@@ -1,0 +1,209 @@
+package raster
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/gofont/gobold"
+	"golang.org/x/image/font/gofont/gobolditalic"
+	"golang.org/x/image/font/gofont/goitalic"
+	"golang.org/x/image/font/gofont/gomono"
+	"golang.org/x/image/font/gofont/gomonobold"
+	"golang.org/x/image/font/gofont/goregular"
+	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/font/sfnt"
+)
+
+// Built-in font family names. These are the Go fonts, which ship as Go source
+// under a BSD licence, so the binary carries usable defaults with no font file
+// to redistribute and no licence to audit. Users add their own with LoadDir.
+const (
+	FamilySans = "sans"
+	FamilyMono = "mono"
+)
+
+// variant identifies one face within a family.
+type variant struct {
+	family string
+	bold   bool
+	italic bool
+}
+
+// FontSet resolves a family name and style to a font, and opens faces at a
+// requested size.
+//
+// It caches parsed fonts but deliberately does not cache faces. A face carries
+// a glyph buffer that is not safe for concurrent use, and the API renders
+// several labels at once, so a shared face would be a data race. Parsing is the
+// expensive part and that is what the cache holds; opening a face on top of an
+// already parsed font is cheap.
+type FontSet struct {
+	fonts map[variant]*sfnt.Font
+}
+
+// NewFontSet returns a font set holding only the built-in families.
+func NewFontSet() (*FontSet, error) {
+	builtin := []struct {
+		v   variant
+		ttf []byte
+	}{
+		{variant{FamilySans, false, false}, goregular.TTF},
+		{variant{FamilySans, true, false}, gobold.TTF},
+		{variant{FamilySans, false, true}, goitalic.TTF},
+		{variant{FamilySans, true, true}, gobolditalic.TTF},
+		{variant{FamilyMono, false, false}, gomono.TTF},
+		{variant{FamilyMono, true, false}, gomonobold.TTF},
+	}
+
+	fs := &FontSet{fonts: make(map[variant]*sfnt.Font, len(builtin))}
+	for _, b := range builtin {
+		f, err := sfnt.Parse(b.ttf)
+		if err != nil {
+			return nil, fmt.Errorf("parse built-in font %q: %w", b.v.family, err)
+		}
+		fs.fonts[b.v] = f
+	}
+	return fs, nil
+}
+
+// LoadDir adds every TrueType and OpenType font in a directory, taking the
+// family name and style from the font's own name table rather than from the
+// file name. A missing directory is not an error: the font directory is
+// optional configuration.
+func (fs *FontSet) LoadDir(dir string) error {
+	if dir == "" {
+		return nil
+	}
+
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read font dir %q: %w", dir, err)
+	}
+
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		switch strings.ToLower(filepath.Ext(e.Name())) {
+		case ".ttf", ".otf":
+		default:
+			continue
+		}
+
+		path := filepath.Join(dir, e.Name())
+		if err := fs.loadFile(path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// loadFile parses one font file and registers it under the family and style it
+// declares.
+func (fs *FontSet) loadFile(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read font %q: %w", path, err)
+	}
+
+	f, err := sfnt.Parse(data)
+	if err != nil {
+		return fmt.Errorf("parse font %q: %w", path, err)
+	}
+
+	var buf sfnt.Buffer
+
+	family, err := f.Name(&buf, sfnt.NameIDFamily)
+	if err != nil {
+		return fmt.Errorf("font %q has no family name: %w", path, err)
+	}
+
+	// A missing subfamily is normal for some fonts; treat it as regular rather
+	// than rejecting an otherwise usable file.
+	subfamily, err := f.Name(&buf, sfnt.NameIDSubfamily)
+	if err != nil {
+		subfamily = "Regular"
+	}
+	style := strings.ToLower(subfamily)
+
+	fs.fonts[variant{
+		family: strings.ToLower(family),
+		bold:   strings.Contains(style, "bold"),
+		italic: strings.Contains(style, "italic") || strings.Contains(style, "oblique"),
+	}] = f
+	return nil
+}
+
+// Families returns the available family names, sorted.
+func (fs *FontSet) Families() []string {
+	seen := map[string]struct{}{}
+	for v := range fs.fonts {
+		seen[v.family] = struct{}{}
+	}
+
+	families := make([]string, 0, len(seen))
+	for f := range seen {
+		families = append(families, f)
+	}
+	sort.Strings(families)
+	return families
+}
+
+// Face opens a face for the given family and style at a size in points.
+//
+// When the exact style is missing it falls back to the regular weight of the
+// same family rather than failing: a label that asked for bold italic should
+// still print, just without the emphasis.
+func (fs *FontSet) Face(family string, bold, italic bool, sizePt float64, dpi int) (font.Face, error) {
+	if sizePt <= 0 {
+		return nil, fmt.Errorf("font size must be positive, got %g pt", sizePt)
+	}
+	if dpi <= 0 {
+		return nil, fmt.Errorf("dpi must be positive, got %d", dpi)
+	}
+
+	f, err := fs.lookup(family, bold, italic)
+	if err != nil {
+		return nil, err
+	}
+
+	// Full hinting matters far more at 203 dpi than it does on screen: an
+	// unhinted stem can land between two dots and disappear entirely.
+	face, err := opentype.NewFace(f, &opentype.FaceOptions{
+		Size:    sizePt,
+		DPI:     float64(dpi),
+		Hinting: font.HintingFull,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open face %q at %g pt: %w", family, sizePt, err)
+	}
+	return face, nil
+}
+
+// lookup finds the closest available font for a family and style.
+func (fs *FontSet) lookup(family string, bold, italic bool) (*sfnt.Font, error) {
+	if family == "" {
+		family = FamilySans
+	}
+	family = strings.ToLower(family)
+
+	candidates := []variant{
+		{family, bold, italic},
+		{family, bold, false},
+		{family, false, italic},
+		{family, false, false},
+	}
+	for _, c := range candidates {
+		if f, ok := fs.fonts[c]; ok {
+			return f, nil
+		}
+	}
+	return nil, fmt.Errorf("unknown font family %q", family)
+}

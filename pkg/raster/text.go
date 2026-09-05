@@ -1,0 +1,232 @@
+package raster
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"strings"
+
+	"golang.org/x/image/font"
+	"golang.org/x/image/math/fixed"
+
+	"github.com/borud/tspl/pkg/model"
+)
+
+// TextThreshold is the coverage at which an antialiased glyph pixel becomes a
+// printed dot.
+//
+// The font rasterizer produces coverage, but a thermal dot is burned or it is
+// not, so the greys have to resolve one way or the other. Half coverage is the
+// neutral choice: lowering it fattens every stem, raising it drops the thin
+// ones entirely.
+const TextThreshold = 0x80
+
+// minFitSizePt bounds the shrink-to-fit search. Below this nothing is legible
+// at 203 dpi, so failing to fit is more useful than printing a smudge.
+const minFitSizePt = 4
+
+// TextLayout is the result of fitting a string into a box: the lines to draw,
+// the face to draw them with, and the space they occupy.
+type TextLayout struct {
+	Lines []string
+	// Face is the resolved face. The caller owns it and must close it.
+	Face font.Face
+	// SizePt is the size actually used, which is smaller than requested when
+	// shrink-to-fit had to intervene.
+	SizePt float64
+	// Width and Height are the ink extent in dots.
+	Width  int
+	Height int
+	// LineHeight is the baseline-to-baseline distance in dots.
+	LineHeight int
+	// Ascent is the distance from the top of the first line to its baseline.
+	Ascent int
+}
+
+// LayoutText fits text into a box, wrapping and shrinking as the properties
+// ask, and returns the resulting layout.
+//
+// The caller must close the returned Face.
+func LayoutText(props model.TextProps, boxW, boxH, dpi int, fonts *FontSet) (*TextLayout, error) {
+	if props.SizePt <= 0 {
+		return nil, fmt.Errorf("text size must be positive, got %g pt", props.SizePt)
+	}
+
+	layout, err := layoutAt(props, boxW, dpi, fonts, props.SizePt)
+	if err != nil {
+		return nil, err
+	}
+	if !props.Fit || layout.fitsIn(boxW, boxH) {
+		return layout, nil
+	}
+
+	// Shrink to fit. Whole points are the granularity a user can perceive and
+	// reason about, and a linear walk down from the requested size is easier to
+	// follow than a binary search over a monotone-but-not-obviously-so
+	// predicate.
+	for size := props.SizePt - 1; size >= minFitSizePt; size-- {
+		candidate, err := layoutAt(props, boxW, dpi, fonts, size)
+		if err != nil {
+			return nil, err
+		}
+		if candidate.fitsIn(boxW, boxH) {
+			layout.Face.Close()
+			return candidate, nil
+		}
+		candidate.Face.Close()
+	}
+	return layout, nil
+}
+
+// layoutAt lays the text out at one specific size. Only the box width matters
+// here: it bounds wrapping. The height is checked afterwards by fitsIn.
+func layoutAt(props model.TextProps, boxW, dpi int, fonts *FontSet, sizePt float64) (*TextLayout, error) {
+	face, err := fonts.Face(props.Font, props.Bold, props.Italic, sizePt, dpi)
+	if err != nil {
+		return nil, err
+	}
+
+	lines := splitLines(props.Content)
+	if props.Wrap && boxW > 0 {
+		lines = wrapLines(lines, face, boxW)
+	}
+
+	metrics := face.Metrics()
+	lineHeight := metrics.Height.Ceil() + int(props.LineSpacing)
+	if lineHeight < 1 {
+		lineHeight = 1
+	}
+
+	width := 0
+	for _, line := range lines {
+		if w := font.MeasureString(face, line).Ceil(); w > width {
+			width = w
+		}
+	}
+
+	return &TextLayout{
+		Lines:      lines,
+		Face:       face,
+		SizePt:     sizePt,
+		Width:      width,
+		Height:     lineHeight * len(lines),
+		LineHeight: lineHeight,
+		Ascent:     metrics.Ascent.Ceil(),
+	}, nil
+}
+
+// fitsIn reports whether the layout stays inside a box. A zero or negative
+// dimension means unconstrained.
+func (l *TextLayout) fitsIn(boxW, boxH int) bool {
+	if boxW > 0 && l.Width > boxW {
+		return false
+	}
+	if boxH > 0 && l.Height > boxH {
+		return false
+	}
+	return true
+}
+
+// splitLines breaks content on explicit line breaks, normalising CRLF.
+func splitLines(content string) []string {
+	content = strings.ReplaceAll(content, "\r\n", "\n")
+	content = strings.ReplaceAll(content, "\r", "\n")
+	return strings.Split(content, "\n")
+}
+
+// wrapLines greedily wraps each line to a maximum width in dots.
+//
+// A word longer than the box is left to overflow rather than being broken
+// mid-word: a part number split across two lines is worse than one that runs
+// past its box, and the overflow is visible in the preview.
+func wrapLines(lines []string, face font.Face, maxWidth int) []string {
+	out := make([]string, 0, len(lines))
+
+	for _, line := range lines {
+		words := strings.Fields(line)
+		if len(words) == 0 {
+			out = append(out, "")
+			continue
+		}
+
+		current := words[0]
+		for _, word := range words[1:] {
+			candidate := current + " " + word
+			if font.MeasureString(face, candidate).Ceil() <= maxWidth {
+				current = candidate
+				continue
+			}
+			out = append(out, current)
+			current = word
+		}
+		out = append(out, current)
+	}
+	return out
+}
+
+// DrawText renders text into a new bitmap of the given box size.
+//
+// Glyphs are rasterized with antialiasing and then thresholded, because that is
+// how a font rasterizer decides which dots a stem covers. Asking for no
+// antialiasing would place stems by rounding their outlines instead, which at
+// this resolution loses more than it gains.
+func DrawText(props model.TextProps, boxW, boxH, dpi int, fonts *FontSet) (*Bitmap, error) {
+	if boxW <= 0 || boxH <= 0 {
+		return nil, fmt.Errorf("text box must be positive, got %dx%d dots", boxW, boxH)
+	}
+
+	layout, err := LayoutText(props, boxW, boxH, dpi, fonts)
+	if err != nil {
+		return nil, err
+	}
+	defer layout.Face.Close()
+
+	gray := image.NewGray(image.Rect(0, 0, boxW, boxH))
+	draw.Draw(gray, gray.Bounds(), image.NewUniform(color.Gray{Y: 0xFF}), image.Point{}, draw.Src)
+
+	drawer := &font.Drawer{
+		Dst:  gray,
+		Src:  image.NewUniform(color.Gray{Y: 0x00}),
+		Face: layout.Face,
+	}
+
+	baseline := verticalOffset(props.VAlign, layout, boxH) + layout.Ascent
+	for _, line := range layout.Lines {
+		drawer.Dot = fixed.P(horizontalOffset(props.Align, font.MeasureString(layout.Face, line).Ceil(), boxW), baseline)
+		drawer.DrawString(line)
+		baseline += layout.LineHeight
+	}
+
+	b, err := FromGray(gray, TextThreshold)
+	if err != nil {
+		return nil, err
+	}
+
+	if props.Invert {
+		b.Invert(0, 0, boxW, boxH)
+	}
+	return b, nil
+}
+
+// horizontalOffset returns the x position of a line of the given width.
+func horizontalOffset(align model.Align, lineWidth, boxW int) int {
+	switch align {
+	case model.AlignCenter:
+		return (boxW - lineWidth) / 2
+	case model.AlignRight:
+		return boxW - lineWidth
+	}
+	return 0
+}
+
+// verticalOffset returns the y position of the top of the text block.
+func verticalOffset(valign model.VAlign, layout *TextLayout, boxH int) int {
+	switch valign {
+	case model.VAlignMiddle:
+		return (boxH - layout.Height) / 2
+	case model.VAlignBottom:
+		return boxH - layout.Height
+	}
+	return 0
+}

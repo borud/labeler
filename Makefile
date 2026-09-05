@@ -94,7 +94,7 @@ staticcheck:
 
 lint:
 	@echo "*** $@"
-	@revive ./...
+	@revive -set_exit_status ./...
 
 gosec:
 	@echo "*** scanning for security issues..."
