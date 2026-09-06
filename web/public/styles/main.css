@@ -231,10 +231,10 @@ p {
     padding: 12px;
 }
 
-.editor-properties {
+.editor-print {
     border-left: 1px solid var(--border);
     border-right: none;
-    flex-basis: 280px;
+    flex-basis: 260px;
 }
 
 .sidebar-title {

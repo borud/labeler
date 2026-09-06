@@ -4,6 +4,8 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"strings"
 )
 
 // ObjectKind discriminates the Object union.
@@ -214,16 +216,256 @@ const (
 	ECCHigh     ECCLevel = "H"
 )
 
+// QRContentKind is what a QR code is meant to carry.
+//
+// A QR code encodes a string, and the difference between "a web address" and
+// "some text" is entirely a convention about how that string is written. A
+// scanner offers to open a link, dial a number or join a network based on that
+// convention alone, so getting the format right is the difference between a
+// code that does something and one that shows a wall of text.
+type QRContentKind string
+
+// The content conventions a QR code can carry.
+const (
+	QRText  QRContentKind = "text"
+	QRURL   QRContentKind = "url"
+	QRPhone QRContentKind = "phone"
+	QREmail QRContentKind = "email"
+	QRSMS   QRContentKind = "sms"
+	QRWiFi  QRContentKind = "wifi"
+	QRGeo   QRContentKind = "geo"
+	QRCard  QRContentKind = "vcard"
+)
+
+// QRContentKinds lists every supported content kind, in the order a user
+// interface should offer them.
+var QRContentKinds = []QRContentKind{QRText, QRURL, QRPhone, QREmail, QRSMS, QRWiFi, QRGeo, QRCard}
+
+// Label returns a human readable name for the kind.
+func (k QRContentKind) Label() string {
+	switch k {
+	case QRURL:
+		return "Web address"
+	case QRPhone:
+		return "Phone number"
+	case QREmail:
+		return "Email"
+	case QRSMS:
+		return "Text message"
+	case QRWiFi:
+		return "Wi-Fi network"
+	case QRGeo:
+		return "Location"
+	case QRCard:
+		return "Contact card"
+	}
+	return "Plain text"
+}
+
+// QREmailContent addresses an email.
+type QREmailContent struct {
+	To      string `json:"to"`
+	Subject string `json:"subject,omitempty"`
+	Body    string `json:"body,omitempty"`
+}
+
+// QRSMSContent addresses a text message.
+type QRSMSContent struct {
+	Number string `json:"number"`
+	Body   string `json:"body,omitempty"`
+}
+
+// QRWiFiContent joins a wireless network.
+type QRWiFiContent struct {
+	SSID     string `json:"ssid"`
+	Password string `json:"password,omitempty"`
+	// Security is WPA, WEP or nopass.
+	Security string `json:"security,omitempty"`
+	Hidden   bool   `json:"hidden,omitempty"`
+}
+
+// QRGeoContent is a point on the earth.
+type QRGeoContent struct {
+	Latitude  string `json:"latitude"`
+	Longitude string `json:"longitude"`
+}
+
+// QRCardContent is a contact card.
+type QRCardContent struct {
+	Name         string `json:"name"`
+	Organisation string `json:"organisation,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Phone        string `json:"phone,omitempty"`
+	Email        string `json:"email,omitempty"`
+	URL          string `json:"url,omitempty"`
+}
+
 // QRProps is the payload of a KindQR object.
+//
+// The content is stored as the user entered it rather than as the encoded
+// string, so a Wi-Fi code can still be opened a year later and have its
+// password changed. Payload does the encoding at render time.
 //
 // The rendered size is ModuleDots times the module count, and the module count
 // is decided by the payload and the error correction level. The object's W and
 // H are therefore written by the renderer, not chosen by the user.
 type QRProps struct {
+	Kind QRContentKind `json:"kind,omitempty"`
+	// Data is the value for the kinds that are a single field: plain text, a
+	// web address, a phone number.
 	Data       string   `json:"data"`
 	ECC        ECCLevel `json:"ecc"`
 	ModuleDots int      `json:"moduleDots"`
+
+	Email *QREmailContent `json:"email,omitempty"`
+	SMS   *QRSMSContent   `json:"sms,omitempty"`
+	WiFi  *QRWiFiContent  `json:"wifi,omitempty"`
+	Geo   *QRGeoContent   `json:"geo,omitempty"`
+	Card  *QRCardContent  `json:"card,omitempty"`
 }
+
+// Payload returns the string to encode.
+//
+// An unset kind means plain text, so a label written before the other kinds
+// existed still encodes exactly what it did before.
+func (q QRProps) Payload() string {
+	switch q.Kind {
+	case QRURL:
+		return withScheme(q.Data)
+
+	case QRPhone:
+		return prefixed("tel:", q.Data)
+
+	case QREmail:
+		return q.emailPayload()
+
+	case QRSMS:
+		return q.smsPayload()
+
+	case QRWiFi:
+		return q.wifiPayload()
+
+	case QRGeo:
+		return q.geoPayload()
+
+	case QRCard:
+		return q.cardPayload()
+	}
+	return q.Data
+}
+
+func (q QRProps) emailPayload() string {
+	if q.Email == nil {
+		return ""
+	}
+
+	query := url.Values{}
+	if q.Email.Subject != "" {
+		query.Set("subject", q.Email.Subject)
+	}
+	if q.Email.Body != "" {
+		query.Set("body", q.Email.Body)
+	}
+
+	payload := "mailto:" + q.Email.To
+	if len(query) > 0 {
+		payload += "?" + query.Encode()
+	}
+	return payload
+}
+
+func (q QRProps) smsPayload() string {
+	if q.SMS == nil {
+		return ""
+	}
+	// SMSTO is the form Android and iOS both act on; the older "sms:" form is
+	// read inconsistently when a body is present.
+	if q.SMS.Body == "" {
+		return "SMSTO:" + q.SMS.Number
+	}
+	return "SMSTO:" + q.SMS.Number + ":" + q.SMS.Body
+}
+
+func (q QRProps) wifiPayload() string {
+	if q.WiFi == nil {
+		return ""
+	}
+
+	security := q.WiFi.Security
+	if security == "" {
+		security = "WPA"
+	}
+	if q.WiFi.Password == "" {
+		security = "nopass"
+	}
+
+	payload := "WIFI:T:" + security + ";S:" + escapeWiFi(q.WiFi.SSID) + ";"
+	if q.WiFi.Password != "" {
+		payload += "P:" + escapeWiFi(q.WiFi.Password) + ";"
+	}
+	if q.WiFi.Hidden {
+		payload += "H:true;"
+	}
+	return payload + ";"
+}
+
+func (q QRProps) geoPayload() string {
+	if q.Geo == nil {
+		return ""
+	}
+	return "geo:" + q.Geo.Latitude + "," + q.Geo.Longitude
+}
+
+func (q QRProps) cardPayload() string {
+	if q.Card == nil {
+		return ""
+	}
+
+	var b strings.Builder
+	b.WriteString("BEGIN:VCARD\r\nVERSION:3.0\r\n")
+	b.WriteString("N:" + q.Card.Name + "\r\n")
+	b.WriteString("FN:" + q.Card.Name + "\r\n")
+	writeCardField(&b, "ORG:", q.Card.Organisation)
+	writeCardField(&b, "TITLE:", q.Card.Title)
+	writeCardField(&b, "TEL:", q.Card.Phone)
+	writeCardField(&b, "EMAIL:", q.Card.Email)
+	writeCardField(&b, "URL:", q.Card.URL)
+	b.WriteString("END:VCARD")
+	return b.String()
+}
+
+func writeCardField(b *strings.Builder, tag, value string) {
+	if value == "" {
+		return
+	}
+	b.WriteString(tag + value + "\r\n")
+}
+
+// withScheme makes a bare host into a usable link. A code that scans to
+// "example.com" leaves the phone showing text; one that scans to
+// "https://example.com" offers to open it.
+func withScheme(s string) string {
+	if s == "" || strings.Contains(s, ":") {
+		return s
+	}
+	return "https://" + s
+}
+
+// prefixed adds a scheme unless the value already carries one.
+func prefixed(scheme, s string) string {
+	if s == "" || strings.HasPrefix(s, scheme) {
+		return s
+	}
+	return scheme + s
+}
+
+// escapeWiFi escapes the characters that terminate fields in the Wi-Fi format.
+// An SSID containing a semicolon would otherwise truncate the code silently.
+func escapeWiFi(s string) string {
+	return wifiEscaper.Replace(s)
+}
+
+var wifiEscaper = strings.NewReplacer(`\`, `\\`, `;`, `\;`, `,`, `\,`, `:`, `\:`, `"`, `\"`)
 
 // Validate checks that the object is internally consistent: the geometry is
 // sane, the rotation is one the printer can render, and exactly one payload is

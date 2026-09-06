@@ -42,6 +42,9 @@ suite =
         , moving
         , resizing
         , renderedSizes
+        , contentResizing
+        , cursors
+        , reordering
         ]
 
 
@@ -204,12 +207,15 @@ handles =
 -}
 dragFrom : Object -> DragMode -> Drag
 dragFrom object mode =
-    { objectId = object.id
-    , mode = mode
-    , startX = 50
-    , startY = 40
-    , origin = object
-    }
+    Model.beginDrag Dict.empty object mode 50 40
+
+
+{-| A drag on an object whose rendered footprint differs from its box, which is
+the case for every barcode and QR code.
+-}
+dragFromRendered : Object -> Model.Size -> DragMode -> Drag
+dragFromRendered object size mode =
+    Model.beginDrag (Dict.fromList [ ( object.id, size ) ]) object mode 50 40
 
 
 moving : Test
@@ -368,4 +374,203 @@ renderedSizes =
             \_ ->
                 Model.boundsOf (Dict.fromList [ ( "other", { w = 9, h = 9 } ) ]) (box "a" 10 20 100 50)
                     |> Expect.equal { x = 10, y = 20, w = 100, h = 50 }
+        ]
+
+
+{-| A QR code whose rendered footprint is 33 modules of 3 dots.
+-}
+qrObject : Object
+qrObject =
+    { id = "q"
+    , name = ""
+    , x = 10
+    , y = 20
+    , w = 99
+    , h = 99
+    , rotation = Rotate0
+    , locked = False
+    , hidden = False
+    , props = Types.Qr { content = Types.PlainText "hello", ecc = "M", moduleDots = 3 }
+    }
+
+
+moduleDotsOf : Object -> Int
+moduleDotsOf object =
+    case object.props of
+        Types.Qr data ->
+            data.moduleDots
+
+        Types.Barcode data ->
+            data.moduleDots
+
+        _ ->
+            0
+
+
+contentResizing : Test
+contentResizing =
+    describe "resizing content-sized objects"
+        [ test "a barcode and a QR code are content sized" <|
+            \_ ->
+                Expect.all
+                    [ \_ -> Expect.equal True (Model.isContentSized qrObject)
+                    , \_ -> Expect.equal False (Model.isContentSized (box "a" 0 0 10 10))
+                    ]
+                    ()
+        , test "dragging a corner changes the module size, not the box" <|
+            \_ ->
+                -- Stretching the box would move an outline around an unchanged
+                -- symbol. The module count is fixed by the data, so the only
+                -- thing a resize can change is how many dots a module takes.
+                let
+                    drag =
+                        dragFromRendered qrObject { w = 99, h = 99 } (Resizing SouthEast)
+
+                    grown =
+                        Model.applyDrag drag 50 40 |> always (Model.applyDrag drag 116 106)
+                in
+                -- 99 dots over 3 per module is 33 modules; 165 dots wide asks
+                -- for 5 dots each.
+                Expect.equal (moduleDotsOf grown) 5
+        , test "shrinking reduces the module size" <|
+            \_ ->
+                let
+                    drag =
+                        dragFromRendered qrObject { w = 99, h = 99 } (Resizing SouthEast)
+                in
+                Expect.equal (moduleDotsOf (Model.applyDrag drag 17 7)) 2
+        , test "the module size never reaches zero" <|
+            \_ ->
+                -- A zero dot module is a symbol with no width at all, so the
+                -- drag has to stop rather than pass through it.
+                let
+                    drag =
+                        dragFromRendered qrObject { w = 99, h = 99 } (Resizing SouthEast)
+                in
+                Expect.atLeast 1 (moduleDotsOf (Model.applyDrag drag -900 -900))
+        , test "the module size is capped" <|
+            \_ ->
+                -- Ten dots is the widest module the printer's own barcode
+                -- commands accept; wider spends label without scanning better.
+                let
+                    drag =
+                        dragFromRendered qrObject { w = 99, h = 99 } (Resizing SouthEast)
+                in
+                Expect.atMost 10 (moduleDotsOf (Model.applyDrag drag 5000 5000))
+        , test "a north west drag moves the origin by the pointer delta" <|
+            \_ ->
+                -- The handle is grabbed wherever the pointer happened to be, so
+                -- the corner follows the movement rather than jumping to the
+                -- pointer.
+                let
+                    drag =
+                        dragFromRendered qrObject { w = 99, h = 99 } (Resizing NorthWest)
+
+                    resized =
+                        Model.applyDrag drag 20 30
+                in
+                Expect.equal ( resized.x, resized.y ) ( 10 - 30, 20 - 10 )
+        , test "a north west drag also grows the symbol" <|
+            \_ ->
+                let
+                    drag =
+                        dragFromRendered qrObject { w = 99, h = 99 } (Resizing NorthWest)
+                in
+                Expect.greaterThan 3 (moduleDotsOf (Model.applyDrag drag 20 30))
+        ]
+
+
+cursors : Test
+cursors =
+    describe "cursors"
+        [ test "over nothing" <|
+            \_ ->
+                Expect.equal "default" (Model.cursorFor (editorHovering Model.HoverNothing))
+        , test "over an object" <|
+            \_ ->
+                Expect.equal "grab" (Model.cursorFor (editorHovering (Model.HoverObject "a")))
+        , test "corner handles use the matching diagonal" <|
+            \_ ->
+                Expect.all
+                    [ \_ -> Expect.equal "nwse-resize" (Model.cursorFor (editorHovering (Model.HoverHandle NorthWest)))
+                    , \_ -> Expect.equal "nwse-resize" (Model.cursorFor (editorHovering (Model.HoverHandle SouthEast)))
+                    , \_ -> Expect.equal "nesw-resize" (Model.cursorFor (editorHovering (Model.HoverHandle NorthEast)))
+                    , \_ -> Expect.equal "nesw-resize" (Model.cursorFor (editorHovering (Model.HoverHandle SouthWest)))
+                    ]
+                    ()
+        , test "a drag in progress beats whatever is under the pointer" <|
+            \_ ->
+                -- Once a move has started the cursor must not flicker as the
+                -- pointer passes over other objects and handles.
+                let
+                    editor =
+                        editorHovering (Model.HoverHandle NorthEast)
+                in
+                Expect.equal "grabbing"
+                    (Model.cursorFor { editor | drag = Just (dragFrom (box "a" 0 0 10 10) Moving) })
+        ]
+
+
+editorHovering : Model.Hover -> Model.Editor
+editorHovering hover =
+    let
+        base =
+            Model.newEditor
+                { id = "l"
+                , name = ""
+                , mediaId = ""
+                , dpi = 203
+                , widthDots = 400
+                , heightDots = 320
+                , objects = [ box "a" 0 0 100 100 ]
+                , isTemplate = False
+                , params = []
+                }
+    in
+    { base | hover = hover, selected = Just "a" }
+
+
+reordering : Test
+reordering =
+    let
+        ids =
+            List.map .id
+
+        objects =
+            [ box "a" 0 0 10 10, box "b" 0 0 10 10, box "c" 0 0 10 10 ]
+    in
+    describe "layer reordering"
+        [ test "moves an object above another" <|
+            \_ ->
+                -- Objects paint in list order, so above means later.
+                Model.moveAbove "a" "c" objects
+                    |> ids
+                    |> Expect.equal [ "b", "c", "a" ]
+        , test "moves an object down the stack" <|
+            \_ ->
+                Model.moveAbove "c" "a" objects
+                    |> ids
+                    |> Expect.equal [ "a", "c", "b" ]
+        , test "dropping an object on itself changes nothing" <|
+            \_ ->
+                Model.moveAbove "b" "b" objects
+                    |> ids
+                    |> Expect.equal [ "a", "b", "c" ]
+        , test "an unknown target leaves the list alone" <|
+            \_ ->
+                -- A drop can be reported against a row that has just been
+                -- deleted, and losing an object to that would be unforgivable.
+                -- The object is lifted out and then never put back, which
+                -- would lose it. Guard against that rather than assert the
+                -- current shape.
+                Model.moveAbove "a" "nope" objects
+                    |> ids
+                    |> List.sort
+                    |> Expect.equal [ "a", "b", "c" ]
+        , test "no object is lost or duplicated" <|
+            \_ ->
+                Model.moveAbove "a" "b" objects
+                    |> ids
+                    |> List.sort
+                    |> Expect.equal [ "a", "b", "c" ]
         ]

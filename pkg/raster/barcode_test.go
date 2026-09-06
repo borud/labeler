@@ -415,3 +415,53 @@ func TestAztecNeedsNoQuietZone(t *testing.T) {
 		t.Error("expected Aztec ink to reach the top edge")
 	}
 }
+
+func TestComposedQRContentRoundTrips(t *testing.T) {
+	// The point of the content kinds is that a scanner acts on them, which it
+	// only does if the composed string comes out byte for byte right.
+	tests := []struct {
+		name  string
+		props model.QRProps
+		want  string
+	}{
+		{
+			"web address",
+			model.QRProps{Kind: model.QRURL, Data: "norbit.example/p", ECC: model.ECCMedium, ModuleDots: 4},
+			"https://norbit.example/p",
+		},
+		{
+			"wifi",
+			model.QRProps{
+				Kind:       model.QRWiFi,
+				WiFi:       &model.QRWiFiContent{SSID: "Norbit Guest", Password: "hunter2", Security: "WPA"},
+				ECC:        model.ECCMedium,
+				ModuleDots: 4,
+			},
+			"WIFI:T:WPA;S:Norbit Guest;P:hunter2;;",
+		},
+		{
+			"phone",
+			model.QRProps{Kind: model.QRPhone, Data: "+4712345678", ECC: model.ECCMedium, ModuleDots: 4},
+			"tel:+4712345678",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, err := raster.DrawQR(tt.props)
+			if err != nil {
+				t.Fatalf("DrawQR: %v", err)
+			}
+			if got := decode(t, b, gozxingqr.NewQRCodeReader()); got != tt.want {
+				t.Errorf("decoded %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestQRWithAnEmptyComposedContentIsRejected(t *testing.T) {
+	// Picking a kind and filling nothing in must fail rather than print a code
+	// that scans to a bare "mailto:".
+	if _, err := raster.DrawQR(model.QRProps{Kind: model.QREmail, ECC: model.ECCMedium, ModuleDots: 4}); err == nil {
+		t.Error("DrawQR succeeded on empty content, want error")
+	}
+}

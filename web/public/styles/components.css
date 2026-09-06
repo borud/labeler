@@ -107,7 +107,88 @@
 
 .toolbar-group {
     display: flex;
-    gap: 4px;
+    gap: 2px;
+}
+
+.toolbar-sep {
+    align-self: stretch;
+    border-left: 1px solid var(--border);
+    margin: 0 2px;
+}
+
+/* An icon with its name underneath, rather than an icon with a tooltip. A
+ * tooltip only helps someone who already suspects what the icon does. */
+.tool {
+    align-items: center;
+    background: none;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    color: var(--text);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    font: inherit;
+    gap: 1px;
+    justify-content: center;
+    min-width: 54px;
+    padding: 4px 6px;
+}
+
+.tool:hover:not(:disabled) {
+    background: var(--surface-sunken);
+    border-color: var(--border);
+}
+
+.tool:disabled {
+    color: var(--text-muted);
+    cursor: default;
+    opacity: 0.55;
+}
+
+.tool-label {
+    font-size: 10px;
+    letter-spacing: 0.01em;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+.tool-danger:not(:disabled) {
+    color: var(--danger);
+}
+
+.tool-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-text);
+}
+
+.tool-primary:hover:not(:disabled) {
+    background: var(--accent);
+    filter: brightness(1.1);
+}
+
+.tool.is-dirty .tool-label {
+    font-weight: 700;
+}
+
+.icon {
+    display: block;
+    flex: none;
+}
+
+/* The zoom control keeps the same shape as the buttons beside it so the row
+ * reads as one strip rather than a select dropped into a toolbar. */
+.zoom {
+    align-items: center;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 4px 6px;
+}
+
+.zoom .select {
+    padding: 2px 4px;
+    width: auto;
 }
 
 .toolbar-spacer {
@@ -136,6 +217,89 @@
  * button text carries a marker too. */
 .button.is-dirty {
     font-weight: 600;
+}
+
+/* PROPERTIES BAR
+ *
+ * Fixed height, always. The whole point of moving this out of a side panel was
+ * that selecting a different object must not move anything else on the page.
+ */
+
+.properties {
+    align-items: stretch;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    height: 128px;
+    min-height: 128px;
+}
+
+.properties-groups {
+    display: flex;
+    flex: 1;
+    gap: 0;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+.properties-empty {
+    align-items: center;
+    color: var(--text-muted);
+    display: flex;
+    flex: 1;
+    justify-content: center;
+}
+
+/* Sized to match the print panel below it, so the right hand edge of the
+ * window is one column rather than two that nearly line up. */
+.properties-template {
+    border-left: 1px solid var(--border);
+    flex: none;
+    overflow: hidden auto;
+    padding: 8px 12px;
+    width: 285px;
+}
+
+.properties-template .field {
+    grid-template-columns: 76px minmax(0, 1fr);
+}
+
+.properties-template .input {
+    width: 100%;
+}
+
+.group {
+    border-right: 1px solid var(--border);
+    flex: none;
+    padding: 8px 10px;
+}
+
+.group-title {
+    color: var(--text-muted);
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    margin-bottom: 6px;
+    text-transform: uppercase;
+}
+
+.group-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.input-number {
+    width: 64px;
+}
+
+.unit {
+    color: var(--text-muted);
+    font-size: 11px;
+}
+
+.field-unlabelled .field-label {
+    visibility: hidden;
 }
 
 /* CANVAS */
@@ -199,8 +363,10 @@
     width: 100%;
 }
 
+/* The cursor is set inline from the model, so it always agrees with the hit
+ * test a press would run. */
 .canvas-input {
-    cursor: crosshair;
+    cursor: default;
 }
 
 /* Object outlines sit on the label, which is always white. They use the fixed
@@ -227,6 +393,90 @@
     fill: var(--canvas-handle-fill);
     stroke: var(--canvas-select);
     vector-effect: non-scaling-stroke;
+}
+
+/* LAYERS AND PRINT PANEL */
+
+.layers,
+.print-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
+    height: 100%;
+}
+
+.object-grip {
+    color: var(--text-muted);
+    cursor: grab;
+    flex: none;
+    font-size: 11px;
+    line-height: 1;
+}
+
+.object-row.is-dragging {
+    opacity: 0.4;
+}
+
+/* A line where the row will land, rather than moving the list around under the
+ * pointer while the drag is still in progress. */
+.object-row.is-drop-target {
+    box-shadow: 0 2px 0 -1px var(--selection);
+}
+
+.printer-list {
+    display: grid;
+    gap: 4px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.printer-row {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    cursor: pointer;
+    display: grid;
+    gap: 1px;
+    padding: 6px 8px;
+}
+
+.printer-row:hover {
+    background: var(--surface-sunken);
+}
+
+.printer-row.is-chosen {
+    border-color: var(--selection);
+    box-shadow: inset 2px 0 0 var(--selection);
+}
+
+.printer-name {
+    font-weight: 600;
+}
+
+.printer-transport,
+.printer-settings {
+    color: var(--text-muted);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.button-block {
+    width: 100%;
+}
+
+.button-icon {
+    align-items: center;
+    display: flex;
+    gap: 6px;
+    justify-content: center;
+}
+
+.print-footer {
+    border-top: 1px solid var(--border);
+    margin-top: auto;
+    padding-top: var(--gap);
 }
 
 /* OBJECT LIST */
@@ -298,9 +548,20 @@
 .field {
     align-items: center;
     display: grid;
-    gap: var(--gap);
-    grid-template-columns: 90px 1fr;
-    margin-bottom: 6px;
+    gap: 6px;
+    grid-template-columns: 68px auto;
+    margin-bottom: 0;
+}
+
+.field .input,
+.field .select {
+    max-width: 168px;
+    width: auto;
+}
+
+.field .input-multiline {
+    min-height: 44px;
+    width: 168px;
 }
 
 .field-label {

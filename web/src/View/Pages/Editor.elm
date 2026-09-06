@@ -1,34 +1,42 @@
 module View.Pages.Editor exposing (view)
 
-{-| The label editor: toolbar, canvas, object list and properties.
+{-| The label editor.
+
+The layout is fixed on purpose: toolbar, then a properties bar of constant
+height, then the three columns. Nothing moves when the selection changes, so
+comparing two objects does not turn into chasing controls around the page.
+
 -}
 
-import Api exposing (RemoteData(..))
-import Html exposing (Html, a, button, div, h2, input, li, option, select, span, text, ul)
-import Html.Attributes as Attr exposing (class, classList, disabled, href, selected, value)
+import Html exposing (Html, button, div, input, option, select, span, text)
+import Html.Attributes as Attr exposing (class, classList, disabled, selected, title, value)
 import Html.Events exposing (onClick, onInput)
 import Model exposing (Editor, Model)
-import Types exposing (Label, Object, Printer, Props(..))
+import Svg exposing (Svg)
+import Types exposing (Props(..))
 import Update exposing (Msg(..))
 import View.Canvas as Canvas
+import View.Components.Icons as Icons
+import View.Components.Layers as Layers
+import View.Components.PrintPanel as PrintPanel
 import View.Components.Properties as Properties
 
 
 view : Model -> Editor -> Html Msg
 view model editor =
     div [ class "editor" ]
-        [ toolbar model editor
+        [ toolbar editor
+        , Properties.view model editor
         , div [ class "editor-body" ]
-            [ div [ class "editor-sidebar" ] [ objectList editor ]
+            [ div [ class "editor-sidebar" ] [ Layers.view editor ]
             , Canvas.view editor
-            , div [ class "editor-sidebar editor-properties" ]
-                [ Properties.view model editor ]
+            , div [ class "editor-sidebar editor-print" ] [ PrintPanel.view model editor ]
             ]
         ]
 
 
-toolbar : Model -> Editor -> Html Msg
-toolbar model editor =
+toolbar : Editor -> Html Msg
+toolbar editor =
     div [ class "toolbar" ]
         [ button [ class "button", onClick CloseEditor ] [ text "← Labels" ]
         , input
@@ -39,21 +47,50 @@ toolbar model editor =
             ]
             []
         , div [ class "toolbar-group" ] (List.map addButton newObjects)
+        , div [ class "toolbar-sep" ] []
         , div [ class "toolbar-group" ]
-            [ button [ class "button", onClick RotateSelected, disabled (editor.selected == Nothing) ] [ text "Rotate" ]
-            , button [ class "button", onClick RaiseSelected, disabled (editor.selected == Nothing) ] [ text "Raise" ]
-            , button [ class "button", onClick LowerSelected, disabled (editor.selected == Nothing) ] [ text "Lower" ]
-            , button [ class "button button-danger", onClick DeleteSelected, disabled (editor.selected == Nothing) ] [ text "Delete" ]
+            [ toolButton Icons.rotate "Rotate" RotateSelected (editor.selected == Nothing)
+            , toolButton Icons.raise "Raise" RaiseSelected (editor.selected == Nothing)
+            , toolButton Icons.lower "Lower" LowerSelected (editor.selected == Nothing)
+            , dangerButton Icons.delete "Delete" DeleteSelected (editor.selected == Nothing)
             ]
+        , div [ class "toolbar-sep" ] []
         , div [ class "toolbar-group" ] [ zoom editor ]
         , div [ class "toolbar-spacer" ] []
-        , printControls model editor
-        , a [ class "button", href (Api.tsplUrl editor.label.id) ] [ text "TSPL" ]
-        , button
-            [ classList [ ( "button", True ), ( "button-primary", True ), ( "is-dirty", editor.dirty ) ]
-            , onClick Save
-            , disabled editor.saving
-            ]
+        , saveButton editor
+        ]
+
+
+{-| A toolbar button: an icon with its name underneath.
+
+The name is not a tooltip. A tooltip only helps someone who already suspects
+what the icon does, and these are drawn small enough that several of them are
+guessable at best.
+
+-}
+toolButton : Svg Msg -> String -> Msg -> Bool -> Html Msg
+toolButton glyph name msg isDisabled =
+    button
+        [ class "tool", onClick msg, disabled isDisabled, title name ]
+        [ glyph, span [ class "tool-label" ] [ text name ] ]
+
+
+dangerButton : Svg Msg -> String -> Msg -> Bool -> Html Msg
+dangerButton glyph name msg isDisabled =
+    button
+        [ class "tool tool-danger", onClick msg, disabled isDisabled, title name ]
+        [ glyph, span [ class "tool-label" ] [ text name ] ]
+
+
+saveButton : Editor -> Html Msg
+saveButton editor =
+    button
+        [ classList [ ( "tool", True ), ( "tool-primary", True ), ( "is-dirty", editor.dirty ) ]
+        , onClick Save
+        , disabled editor.saving
+        ]
+        [ Icons.save
+        , span [ class "tool-label" ]
             [ text
                 (if editor.saving then
                     "Saving…"
@@ -62,7 +99,7 @@ toolbar model editor =
                     "Save •"
 
                  else
-                    "Save"
+                    "Saved"
                 )
             ]
         ]
@@ -70,9 +107,10 @@ toolbar model editor =
 
 {-| The palette of objects that can be added, with sensible starting values.
 -}
-newObjects : List ( String, Props )
+newObjects : List ( String, Svg Msg, Props )
 newObjects =
     [ ( "Text"
+      , Icons.text
       , Text
             { content = "Text"
             , font = "sans"
@@ -82,15 +120,19 @@ newObjects =
             , align = Types.AlignLeft
             , valign = Types.VAlignTop
             , lineSpacing = 0
+
+            -- Reflow on by default: a text box that silently overflows when it
+            -- is narrowed is the more surprising of the two behaviours.
             , wrap = True
             , fit = False
             , invert = False
             }
       )
-    , ( "Box", Rect { fill = False, thickness = 2, radius = 0 } )
-    , ( "Line", Line { thickness = 2, direction = Types.TopLeftToBottomRight } )
-    , ( "Ellipse", Ellipse { fill = False, thickness = 2 } )
+    , ( "Box", Icons.box, Rect { fill = False, thickness = 2, radius = 0 } )
+    , ( "Line", Icons.line, Line { thickness = 2, direction = Types.TopLeftToBottomRight } )
+    , ( "Ellipse", Icons.ellipse, Ellipse { fill = False, thickness = 2 } )
     , ( "Barcode"
+      , Icons.barcode
       , Barcode
             { symbology = Types.Code128
             , data = "12345678"
@@ -100,23 +142,28 @@ newObjects =
             , sizePt = 8
             }
       )
-    , ( "QR", Qr { data = "https://example.com", ecc = "M", moduleDots = 3 } )
+    , ( "QR", Icons.qr, Qr { content = Types.WebAddress "example.com", ecc = "M", moduleDots = 3 } )
     ]
 
 
-addButton : ( String, Props ) -> Html Msg
-addButton ( name, props ) =
-    button [ class "button", onClick (AddObject props) ] [ text ("+ " ++ name) ]
+addButton : ( String, Svg Msg, Props ) -> Html Msg
+addButton ( name, glyph, props ) =
+    button
+        [ class "tool", onClick (AddObject props), title ("Add " ++ name) ]
+        [ glyph, span [ class "tool-label" ] [ text name ] ]
 
 
 zoom : Editor -> Html Msg
 zoom editor =
-    select
-        [ class "select"
-        , Attr.attribute "aria-label" "Zoom"
-        , onInput (\s -> SetScale (Maybe.withDefault 2 (String.toInt s)))
+    div [ class "zoom" ]
+        [ select
+            [ class "select"
+            , Attr.attribute "aria-label" "Zoom"
+            , onInput (\s -> SetScale (Maybe.withDefault 2 (String.toInt s)))
+            ]
+            (List.map (zoomOption editor.scale) [ 1, 2, 3, 4, 6 ])
+        , span [ class "tool-label" ] [ text "Zoom" ]
         ]
-        (List.map (zoomOption editor.scale) [ 1, 2, 3, 4, 6 ])
 
 
 zoomOption : Int -> Int -> Html Msg
@@ -124,101 +171,3 @@ zoomOption current scale =
     option
         [ value (String.fromInt scale), selected (scale == current) ]
         [ text (String.fromInt scale ++ "×") ]
-
-
-printControls : Model -> Editor -> Html Msg
-printControls model editor =
-    case model.printers of
-        Success [] ->
-            span [ class "hint" ] [ text "No printer configured" ]
-
-        Success printers ->
-            div [ class "toolbar-group" ] (List.map (printButton editor) printers)
-
-        _ ->
-            text ""
-
-
-printButton : Editor -> Printer -> Html Msg
-printButton editor printer =
-    button
-        [ class "button"
-        , onClick (Print printer.id)
-        , disabled editor.dirty
-        , Attr.title
-            (if editor.dirty then
-                "Save before printing: the printer renders the saved label, not the one on screen"
-
-             else
-                printer.transport
-            )
-        ]
-        [ text ("Print · " ++ printer.name) ]
-
-
-{-| The object list, in paint order.
-
-Later objects paint over earlier ones, so the list is shown bottom-up to match
-what the eye sees on the canvas.
-
--}
-objectList : Editor -> Html Msg
-objectList editor =
-    div []
-        [ h2 [ class "sidebar-title" ] [ text "Objects" ]
-        , ul [ class "object-list" ]
-            (editor.label.objects
-                |> List.reverse
-                |> List.map (objectRow editor)
-            )
-        ]
-
-
-objectRow : Editor -> Object -> Html Msg
-objectRow editor object =
-    li
-        [ classList
-            [ ( "object-row", True )
-            , ( "is-selected", editor.selected == Just object.id )
-            , ( "is-hidden", object.hidden )
-            ]
-        , onClick (SelectObject (Just object.id))
-        ]
-        [ span [ class "object-kind" ] [ text (Types.kindOf object.props) ]
-        , span [ class "object-label" ] [ text (describe object) ]
-        ]
-
-
-{-| A short description of an object, taken from its content where it has any.
-
-A list of seven rows all reading "text" is no use for finding the one you want.
-
--}
-describe : Object -> String
-describe object =
-    let
-        content =
-            case object.props of
-                Text data ->
-                    data.content
-
-                Barcode data ->
-                    data.data
-
-                Qr data ->
-                    data.data
-
-                _ ->
-                    ""
-
-        trimmed =
-            String.trim content
-    in
-    if object.name /= "" then
-        object.name
-
-    else if trimmed /= "" then
-        String.left 24 trimmed
-
-    else
-        object.id

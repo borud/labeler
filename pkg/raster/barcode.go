@@ -100,7 +100,8 @@ func DrawQR(props model.QRProps) (*Bitmap, error) {
 	if props.ModuleDots < 1 {
 		return nil, fmt.Errorf("qr module size must be at least 1 dot, got %d", props.ModuleDots)
 	}
-	if props.Data == "" {
+	payload := props.Payload()
+	if payload == "" {
 		return nil, fmt.Errorf("qr code has no data")
 	}
 
@@ -112,7 +113,7 @@ func DrawQR(props model.QRProps) (*Bitmap, error) {
 	// Unicode encoding keeps UTF-8 payloads intact. Auto would pick a narrower
 	// mode for ASCII-only data, but the difference is a few modules and a
 	// silently mangled non-ASCII payload is far more expensive than that.
-	code, err := qr.Encode(props.Data, level, qr.Unicode)
+	code, err := qr.Encode(payload, level, qr.Unicode)
 	if err != nil {
 		return nil, fmt.Errorf("encode qr: %w", err)
 	}

@@ -8,7 +8,7 @@ import Browser
 import Browser.Navigation as Nav
 import Dict
 import Http
-import Model exposing (Drag, DragMode(..), Editor, Handle, Model, NoticeKind(..), Page(..))
+import Model exposing (DragMode(..), Editor, Model, NoticeKind(..), Page(..))
 import Route
 import Types exposing (Label, Media, Object, ObjectId, Printer, Props(..))
 import Url exposing (Url)
@@ -45,6 +45,12 @@ type Msg
     | PointerDown Int Int
     | PointerMove Int Int
     | PointerUp
+    | PointerLeave
+      -- layer reordering
+    | LayerDragStart ObjectId
+    | LayerDragOver ObjectId
+    | LayerDragEnd
+    | LayerDrop
     | Rendered (Result Http.Error Api.Preview)
     | FrameLoaded String
       -- templates
@@ -61,7 +67,9 @@ type Msg
     | RemovePrinter String
     | SettingsChanged (Result Http.Error ())
       -- printing
-    | Print String
+    | SelectPrinter String
+    | SetCopies String
+    | Print
     | Printed (Result Http.Error ())
     | DismissNotice
 
@@ -233,7 +241,9 @@ update msg model =
         PointerMove x y ->
             case Model.editorOf model |> Maybe.andThen .drag of
                 Nothing ->
-                    ( model, Cmd.none )
+                    -- Not dragging: track what is under the pointer so the
+                    -- cursor can say what a press would do.
+                    ( Model.mapEditor (\e -> { e | hover = Model.hoverAt e x y }) model, Cmd.none )
 
                 Just _ ->
                     -- Render during the drag, not just at the end of it. With
@@ -248,6 +258,39 @@ update msg model =
 
                 Just _ ->
                     touched ( Model.mapEditor endDrag model, Cmd.none )
+
+        PointerLeave ->
+            -- A drag that ends off the canvas must still end, and the cursor
+            -- must stop claiming there is something under it.
+            case Model.editorOf model |> Maybe.andThen .drag of
+                Nothing ->
+                    ( Model.mapEditor (\e -> { e | hover = Model.HoverNothing }) model, Cmd.none )
+
+                Just _ ->
+                    touched ( Model.mapEditor (\e -> { e | hover = Model.HoverNothing }) (Model.mapEditor endDrag model), Cmd.none )
+
+        LayerDragStart id ->
+            ( Model.mapEditor (\e -> { e | dragLayer = Just id, selected = Just id }) model, Cmd.none )
+
+        LayerDragOver id ->
+            ( Model.mapEditor (\e -> { e | dropBefore = Just id }) model, Cmd.none )
+
+        LayerDragEnd ->
+            ( Model.mapEditor (\e -> { e | dragLayer = Nothing, dropBefore = Nothing }) model, Cmd.none )
+
+        LayerDrop ->
+            case Model.editorOf model of
+                Just editor ->
+                    touched ( Model.mapEditor (dropLayer editor) model, Cmd.none )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        SelectPrinter id ->
+            ( Model.mapEditor (\e -> { e | printer = Just id }) model, Cmd.none )
+
+        SetCopies copies ->
+            ( Model.mapEditor (\e -> { e | copies = copies }) model, Cmd.none )
 
         Rendered (Ok preview) ->
             let
@@ -351,10 +394,22 @@ update msg model =
         SettingsChanged (Err err) ->
             ( problem model ("Could not apply the change: " ++ Api.errorToString err), Cmd.none )
 
-        Print printerId ->
+        Print ->
             case Model.editorOf model of
                 Just editor ->
-                    ( model, Api.printLabel editor.label.id printerId 1 1 editor.previewParams Printed )
+                    case chosenPrinter model editor of
+                        Just printerId ->
+                            ( model
+                            , Api.printLabel editor.label.id
+                                printerId
+                                1
+                                (Maybe.withDefault 1 (String.toInt editor.copies))
+                                editor.previewParams
+                                Printed
+                            )
+
+                        Nothing ->
+                            ( problem model "Choose a printer first.", Cmd.none )
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -368,6 +423,52 @@ update msg model =
         DismissNotice ->
             ( { model | notice = Nothing }, Cmd.none )
 
+
+
+{-| The printer to print on.
+
+A single configured printer needs no choosing, which is the common installation;
+past that the user has to say, because guessing wrong wastes a label.
+
+-}
+chosenPrinter : Model -> Editor -> Maybe String
+chosenPrinter model editor =
+    case editor.printer of
+        Just id ->
+            Just id
+
+        Nothing ->
+            case model.printers of
+                Success [ only ] ->
+                    Just only.id
+
+                _ ->
+                    Nothing
+
+
+{-| Move the dragged layer to sit just above the one it was dropped on.
+
+The list is shown top-down, newest first, so "before" in the displayed order is
+"after" in paint order. Reversing here keeps the reasoning in one place instead
+of spreading it through the view.
+
+-}
+dropLayer : Editor -> Editor -> Editor
+dropLayer snapshot editor =
+    case ( snapshot.dragLayer, snapshot.dropBefore ) of
+        ( Just dragged, Just target ) ->
+            if dragged == target then
+                { editor | dragLayer = Nothing, dropBefore = Nothing }
+
+            else
+                { editor
+                    | label = mapObjects (Model.moveAbove dragged target) editor.label
+                    , dragLayer = Nothing
+                    , dropBefore = Nothing
+                }
+
+        _ ->
+            { editor | dragLayer = Nothing, dropBefore = Nothing }
 
 
 -- EDITOR OPERATIONS
@@ -521,14 +622,14 @@ startDrag : Int -> Int -> Editor -> Editor
 startDrag x y editor =
     case Model.selectedObject editor |> Maybe.andThen (\o -> Maybe.map (Tuple.pair o) (Model.handleAt editor.sizes editor.scale o x y)) of
         Just ( object, handle ) ->
-            { editor | drag = Just (Drag object.id (Resizing handle) x y object) }
+            { editor | drag = Just (Model.beginDrag editor.sizes object (Resizing handle) x y) }
 
         Nothing ->
             case Model.hitTest editor.sizes editor.label.objects x y of
                 Just object ->
                     { editor
                         | selected = Just object.id
-                        , drag = Just (Drag object.id Moving x y object)
+                        , drag = Just (Model.beginDrag editor.sizes object Moving x y)
                     }
 
                 Nothing ->

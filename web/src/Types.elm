@@ -1,8 +1,11 @@
 module Types exposing
     ( Align(..)
+    , CardFields
     , BarcodeData
     , DitherMode(..)
     , EllipseData
+    , EmailFields
+    , GeoFields
     , ImageData
     , ImageFit(..)
     , Label
@@ -16,12 +19,20 @@ module Types exposing
     , Printer
     , QrData
     , Props(..)
+    , QRContent(..)
+    , allQRContents
     , RectData
+    , SmsFields
     , Rotation(..)
     , Symbology(..)
     , TextData
     , VAlign(..)
+    , WiFiFields
     , alignToString
+    , qrKind
+    , qrKindLabel
+    , qrSummary
+    , withQRKind
     , allSymbologies
     , decodeLabel
     , decodeMedia
@@ -448,8 +459,208 @@ type alias BarcodeData =
     }
 
 
+{-| What a QR code is meant to carry.
+
+A QR code encodes a string, and the difference between "a web address" and
+"some text" is entirely a convention about how that string is written. A scanner
+offers to open a link, dial a number or join a network based on that convention
+alone. The content is stored as entered rather than as the encoded string, so a
+Wi-Fi code can be opened a year later and have its password changed.
+
+-}
+type QRContent
+    = PlainText String
+    | WebAddress String
+    | PhoneNumber String
+    | EmailMessage EmailFields
+    | TextMessage SmsFields
+    | WiFiNetwork WiFiFields
+    | Location GeoFields
+    | ContactCard CardFields
+
+
+type alias EmailFields =
+    { to : String, subject : String, body : String }
+
+
+type alias SmsFields =
+    { number : String, body : String }
+
+
+type alias WiFiFields =
+    { ssid : String, password : String, security : String, hidden : Bool }
+
+
+type alias GeoFields =
+    { latitude : String, longitude : String }
+
+
+type alias CardFields =
+    { name : String, organisation : String, title : String, phone : String, email : String, url : String }
+
+
+{-| Every content kind, in the order the interface offers them.
+-}
+allQRContents : List QRContent
+allQRContents =
+    [ PlainText "", WebAddress "", PhoneNumber "", EmailMessage emptyEmail, TextMessage emptySms, WiFiNetwork emptyWiFi, Location emptyGeo, ContactCard emptyCard ]
+
+
+emptyEmail : EmailFields
+emptyEmail =
+    { to = "", subject = "", body = "" }
+
+
+emptySms : SmsFields
+emptySms =
+    { number = "", body = "" }
+
+
+emptyWiFi : WiFiFields
+emptyWiFi =
+    { ssid = "", password = "", security = "WPA", hidden = False }
+
+
+emptyGeo : GeoFields
+emptyGeo =
+    { latitude = "", longitude = "" }
+
+
+emptyCard : CardFields
+emptyCard =
+    { name = "", organisation = "", title = "", phone = "", email = "", url = "" }
+
+
+{-| The discriminator the server stores alongside the content.
+-}
+qrKind : QRContent -> String
+qrKind content =
+    case content of
+        PlainText _ ->
+            "text"
+
+        WebAddress _ ->
+            "url"
+
+        PhoneNumber _ ->
+            "phone"
+
+        EmailMessage _ ->
+            "email"
+
+        TextMessage _ ->
+            "sms"
+
+        WiFiNetwork _ ->
+            "wifi"
+
+        Location _ ->
+            "geo"
+
+        ContactCard _ ->
+            "vcard"
+
+
+{-| A human readable name for a content kind.
+-}
+qrKindLabel : QRContent -> String
+qrKindLabel content =
+    case content of
+        PlainText _ ->
+            "Plain text"
+
+        WebAddress _ ->
+            "Web address"
+
+        PhoneNumber _ ->
+            "Phone number"
+
+        EmailMessage _ ->
+            "Email"
+
+        TextMessage _ ->
+            "Text message"
+
+        WiFiNetwork _ ->
+            "Wi-Fi network"
+
+        Location _ ->
+            "Location"
+
+        ContactCard _ ->
+            "Contact card"
+
+
+{-| A short description of the content, for the object list.
+-}
+qrSummary : QRContent -> String
+qrSummary content =
+    case content of
+        PlainText value ->
+            value
+
+        WebAddress value ->
+            value
+
+        PhoneNumber value ->
+            value
+
+        EmailMessage fields ->
+            fields.to
+
+        TextMessage fields ->
+            fields.number
+
+        WiFiNetwork fields ->
+            fields.ssid
+
+        Location fields ->
+            fields.latitude ++ ", " ++ fields.longitude
+
+        ContactCard fields ->
+            fields.name
+
+
+{-| Switch to another kind, keeping whatever text carries over.
+
+Retyping an address after picking the wrong kind is the sort of small
+frustration that makes a tool feel careless, so the single-field kinds hand
+their value along.
+
+-}
+withQRKind : QRContent -> QRContent -> QRContent
+withQRKind target current =
+    let
+        carried =
+            case current of
+                PlainText value ->
+                    value
+
+                WebAddress value ->
+                    value
+
+                PhoneNumber value ->
+                    value
+
+                _ ->
+                    ""
+    in
+    case target of
+        PlainText _ ->
+            PlainText carried
+
+        WebAddress _ ->
+            WebAddress carried
+
+        PhoneNumber _ ->
+            PhoneNumber carried
+
+        other ->
+            other
+
+
 type alias QrData =
-    { data : String
+    { content : QRContent
     , ecc : String
     , moduleDots : Int
     }
@@ -486,10 +697,45 @@ bindableText object =
             data.data
 
         Qr data ->
-            data.data
+            qrSlotText data.content
 
         _ ->
             ""
+
+
+{-| Every QR field that can carry a template slot.
+
+A Wi-Fi password or a contact's name is exactly the sort of thing a template
+exists to fill in, so slot detection has to reach inside the content rather than
+stopping at the top level.
+
+-}
+qrSlotText : QRContent -> String
+qrSlotText content =
+    case content of
+        PlainText value ->
+            value
+
+        WebAddress value ->
+            value
+
+        PhoneNumber value ->
+            value
+
+        EmailMessage fields ->
+            String.join " " [ fields.to, fields.subject, fields.body ]
+
+        TextMessage fields ->
+            String.join " " [ fields.number, fields.body ]
+
+        WiFiNetwork fields ->
+            String.join " " [ fields.ssid, fields.password ]
+
+        Location fields ->
+            String.join " " [ fields.latitude, fields.longitude ]
+
+        ContactCard fields ->
+            String.join " " [ fields.name, fields.organisation, fields.title, fields.phone, fields.email, fields.url ]
 
 
 slotNames : String -> List String
@@ -789,9 +1035,94 @@ decodeBarcode =
 decodeQr : D.Decoder QrData
 decodeQr =
     D.map3 QrData
-        (optional "data" D.string "")
+        decodeQRContent
         (optional "ecc" D.string "M")
         (optional "moduleDots" D.int 3)
+
+
+{-| Read the content, defaulting to plain text.
+
+A label written before the other kinds existed has no kind field and its data is
+exactly what it should still encode.
+
+-}
+decodeQRContent : D.Decoder QRContent
+decodeQRContent =
+    optional "kind" D.string "text"
+        |> D.andThen
+            (\kind ->
+                case kind of
+                    "url" ->
+                        D.map WebAddress (optional "data" D.string "")
+
+                    "phone" ->
+                        D.map PhoneNumber (optional "data" D.string "")
+
+                    "email" ->
+                        D.map EmailMessage (nested "email" decodeEmail emptyEmail)
+
+                    "sms" ->
+                        D.map TextMessage (nested "sms" decodeSms emptySms)
+
+                    "wifi" ->
+                        D.map WiFiNetwork (nested "wifi" decodeWiFi emptyWiFi)
+
+                    "geo" ->
+                        D.map Location (nested "geo" decodeGeo emptyGeo)
+
+                    "vcard" ->
+                        D.map ContactCard (nested "card" decodeCard emptyCard)
+
+                    _ ->
+                        D.map PlainText (optional "data" D.string "")
+            )
+
+
+nested : String -> D.Decoder a -> a -> D.Decoder a
+nested field decoder fallback =
+    optional field decoder fallback
+
+
+decodeEmail : D.Decoder EmailFields
+decodeEmail =
+    D.map3 EmailFields
+        (optional "to" D.string "")
+        (optional "subject" D.string "")
+        (optional "body" D.string "")
+
+
+decodeSms : D.Decoder SmsFields
+decodeSms =
+    D.map2 SmsFields
+        (optional "number" D.string "")
+        (optional "body" D.string "")
+
+
+decodeWiFi : D.Decoder WiFiFields
+decodeWiFi =
+    D.map4 WiFiFields
+        (optional "ssid" D.string "")
+        (optional "password" D.string "")
+        (optional "security" D.string "WPA")
+        (optional "hidden" D.bool False)
+
+
+decodeGeo : D.Decoder GeoFields
+decodeGeo =
+    D.map2 GeoFields
+        (optional "latitude" D.string "")
+        (optional "longitude" D.string "")
+
+
+decodeCard : D.Decoder CardFields
+decodeCard =
+    D.map6 CardFields
+        (optional "name" D.string "")
+        (optional "organisation" D.string "")
+        (optional "title" D.string "")
+        (optional "phone" D.string "")
+        (optional "email" D.string "")
+        (optional "url" D.string "")
 
 
 decodeMedia : D.Decoder Media
@@ -949,11 +1280,86 @@ encodeProps props =
         Qr data ->
             ( "qr"
             , E.object
-                [ ( "data", E.string data.data )
-                , ( "ecc", E.string data.ecc )
-                , ( "moduleDots", E.int data.moduleDots )
-                ]
+                ([ ( "kind", E.string (qrKind data.content) )
+                 , ( "ecc", E.string data.ecc )
+                 , ( "moduleDots", E.int data.moduleDots )
+                 ]
+                    ++ encodeQRContent data.content
+                )
             )
+
+
+{-| The content fields, as the server stores them: a single "data" string for
+the simple kinds, a nested object for the composed ones.
+-}
+encodeQRContent : QRContent -> List ( String, E.Value )
+encodeQRContent content =
+    case content of
+        PlainText value ->
+            [ ( "data", E.string value ) ]
+
+        WebAddress value ->
+            [ ( "data", E.string value ) ]
+
+        PhoneNumber value ->
+            [ ( "data", E.string value ) ]
+
+        EmailMessage fields ->
+            [ ( "data", E.string "" )
+            , ( "email"
+              , E.object
+                    [ ( "to", E.string fields.to )
+                    , ( "subject", E.string fields.subject )
+                    , ( "body", E.string fields.body )
+                    ]
+              )
+            ]
+
+        TextMessage fields ->
+            [ ( "data", E.string "" )
+            , ( "sms"
+              , E.object
+                    [ ( "number", E.string fields.number )
+                    , ( "body", E.string fields.body )
+                    ]
+              )
+            ]
+
+        WiFiNetwork fields ->
+            [ ( "data", E.string "" )
+            , ( "wifi"
+              , E.object
+                    [ ( "ssid", E.string fields.ssid )
+                    , ( "password", E.string fields.password )
+                    , ( "security", E.string fields.security )
+                    , ( "hidden", E.bool fields.hidden )
+                    ]
+              )
+            ]
+
+        Location fields ->
+            [ ( "data", E.string "" )
+            , ( "geo"
+              , E.object
+                    [ ( "latitude", E.string fields.latitude )
+                    , ( "longitude", E.string fields.longitude )
+                    ]
+              )
+            ]
+
+        ContactCard fields ->
+            [ ( "data", E.string "" )
+            , ( "card"
+              , E.object
+                    [ ( "name", E.string fields.name )
+                    , ( "organisation", E.string fields.organisation )
+                    , ( "title", E.string fields.title )
+                    , ( "phone", E.string fields.phone )
+                    , ( "email", E.string fields.email )
+                    , ( "url", E.string fields.url )
+                    ]
+              )
+            ]
 
 
 encodeMedia : Media -> E.Value

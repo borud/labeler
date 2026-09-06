@@ -76,9 +76,31 @@ func bindableStrings(o Object) []string {
 	case o.Barcode != nil:
 		return []string{o.Barcode.Data}
 	case o.QR != nil:
-		return []string{o.QR.Data}
+		return qrStrings(*o.QR)
 	}
 	return nil
+}
+
+// qrStrings returns every field of a QR code that can carry a slot.
+func qrStrings(q QRProps) []string {
+	strings := []string{q.Data}
+	if q.Email != nil {
+		strings = append(strings, q.Email.To, q.Email.Subject, q.Email.Body)
+	}
+	if q.SMS != nil {
+		strings = append(strings, q.SMS.Number, q.SMS.Body)
+	}
+	if q.WiFi != nil {
+		strings = append(strings, q.WiFi.SSID, q.WiFi.Password)
+	}
+	if q.Geo != nil {
+		strings = append(strings, q.Geo.Latitude, q.Geo.Longitude)
+	}
+	if q.Card != nil {
+		strings = append(strings, q.Card.Name, q.Card.Organisation, q.Card.Title,
+			q.Card.Phone, q.Card.Email, q.Card.URL)
+	}
+	return strings
 }
 
 // bindObject returns a copy of an object with its slots substituted. The
@@ -94,11 +116,52 @@ func bindObject(o Object, values map[string]string) Object {
 		barcode.Data = substitute(barcode.Data, values)
 		o.Barcode = &barcode
 	case o.QR != nil:
-		qr := *o.QR
-		qr.Data = substitute(qr.Data, values)
-		o.QR = &qr
+		o.QR = bindQR(*o.QR, values)
 	}
 	return o
+}
+
+// bindQR substitutes slots in every QR field, copying the nested content so a
+// template's own values are never written to.
+func bindQR(q QRProps, values map[string]string) *QRProps {
+	q.Data = substitute(q.Data, values)
+
+	if q.Email != nil {
+		email := *q.Email
+		email.To = substitute(email.To, values)
+		email.Subject = substitute(email.Subject, values)
+		email.Body = substitute(email.Body, values)
+		q.Email = &email
+	}
+	if q.SMS != nil {
+		sms := *q.SMS
+		sms.Number = substitute(sms.Number, values)
+		sms.Body = substitute(sms.Body, values)
+		q.SMS = &sms
+	}
+	if q.WiFi != nil {
+		wifi := *q.WiFi
+		wifi.SSID = substitute(wifi.SSID, values)
+		wifi.Password = substitute(wifi.Password, values)
+		q.WiFi = &wifi
+	}
+	if q.Geo != nil {
+		geo := *q.Geo
+		geo.Latitude = substitute(geo.Latitude, values)
+		geo.Longitude = substitute(geo.Longitude, values)
+		q.Geo = &geo
+	}
+	if q.Card != nil {
+		card := *q.Card
+		card.Name = substitute(card.Name, values)
+		card.Organisation = substitute(card.Organisation, values)
+		card.Title = substitute(card.Title, values)
+		card.Phone = substitute(card.Phone, values)
+		card.Email = substitute(card.Email, values)
+		card.URL = substitute(card.URL, values)
+		q.Card = &card
+	}
+	return &q
 }
 
 // substitute replaces every slot reference with its value.

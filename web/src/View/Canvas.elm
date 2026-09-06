@@ -156,13 +156,17 @@ pointerSurface : Editor -> Html Msg
 pointerSurface editor =
     div
         [ class "canvas-input"
+
+        -- The cursor is set from the same hit test the press will use, so it
+        -- never promises an operation that a click would not perform.
+        , style "cursor" (Model.cursorFor editor)
         , on "mousedown" (pointerDecoder editor.scale PointerDown)
         , on "mousemove" (pointerDecoder editor.scale PointerMove)
         , on "mouseup" (D.succeed PointerUp)
 
         -- A drag that ends outside the canvas must still end. Without this the
         -- object would keep following the pointer after the button came up.
-        , on "mouseleave" (D.succeed PointerUp)
+        , on "mouseleave" (D.succeed PointerLeave)
         ]
         []
 
