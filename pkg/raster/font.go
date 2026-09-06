@@ -50,12 +50,15 @@ const FamilyDefault = "liberation sans"
 
 // embeddedFonts holds the bundled TrueType families.
 //
-// Liberation is SIL Open Font License 1.1 and DejaVu is the permissive
-// Bitstream Vera licence, both of which allow redistribution inside a binary;
-// the licence texts travel with them. They are here because they are drawn and
-// hinted for print rather than for screens, which at 203 dpi is a visible
-// difference — and because DejaVu Sans Condensed fits appreciably more
-// characters across a label than anything else in the set.
+// Every one is SIL Open Font License 1.1, Apache 2.0, the permissive Bitstream
+// Vera licence, or public domain, and every licence text is embedded alongside
+// the fonts it covers.
+//
+// They are drawn and hinted for print rather than for screens, which at 203 dpi
+// is a visible difference. The condensed faces matter most: a label is short and
+// narrow, and a condensed face fits appreciably more characters across it. OCR-A
+// and OCR-B are here because the printer has both in firmware, so a label that
+// needs a machine-readable line can now be designed against the same shapes.
 //
 //go:embed fonts/*.ttf
 var embeddedFonts embed.FS
@@ -206,14 +209,87 @@ func (fs *FontSet) register(name string, data []byte) error {
 	if err != nil {
 		subfamily = "Regular"
 	}
-	style := strings.ToLower(subfamily)
 
-	fs.fonts[variant{
-		family: strings.ToLower(family),
-		bold:   strings.Contains(style, "bold"),
-		italic: strings.Contains(style, "italic") || strings.Contains(style, "oblique"),
-	}] = f
+	fs.fonts[classify(family, subfamily)] = f
 	return nil
+}
+
+// splitFamilies are faces whose family name carries the style and cannot be
+// recovered from it by rule.
+//
+// OCR-A ships as three families — OCRA, OCRABold, OCRAItalic — and OCR-B names
+// its slanted face "OCR B L". Without this the font list would offer five
+// entries that cannot be bolded or italicised instead of two that can.
+var splitFamilies = map[string]variant{
+	"ocra":       {"ocr-a", false, false},
+	"ocrabold":   {"ocr-a", true, false},
+	"ocraitalic": {"ocr-a", false, true},
+	"ocr b":      {"ocr-b", false, false},
+	"ocr b l":    {"ocr-b", false, true},
+}
+
+// styleSuffixes are the words a family name ends with when the style has been
+// folded into it, longest first so "bold italic" wins over "italic".
+var styleSuffixes = []struct {
+	suffix string
+	bold   bool
+	italic bool
+}{
+	{" bold italic", true, true},
+	{" bold oblique", true, true},
+	{" italic", false, true},
+	{" oblique", false, true},
+	{" slanted", false, true},
+	{" bold", true, false},
+}
+
+// plainStyles are the subfamily names that mean "no style applied".
+var plainStyles = map[string]bool{"regular": true, "medium": true, "book": true, "": true}
+
+// classify decides which family and style a font belongs to.
+//
+// Most fonts say so plainly: family "Libre Franklin", subfamily "Bold Italic".
+// Some fold the style into the family instead — "Libre Franklin Italic" with a
+// subfamily of "Regular" — and taken at face value that produces a second
+// family holding one face, which the interface then offers as a separate
+// choice that cannot be un-italicised.
+func classify(declaredFamily, declaredSubfamily string) variant {
+	family := strings.ToLower(strings.TrimSpace(declaredFamily))
+	style := strings.ToLower(strings.TrimSpace(declaredSubfamily))
+
+	if split, ok := splitFamilies[family]; ok {
+		return split
+	}
+
+	v := variant{
+		family: family,
+		bold:   strings.Contains(style, "bold"),
+		italic: isSlanted(style),
+	}
+
+	// Only when the subfamily claims no style of its own; otherwise a family
+	// genuinely named for a style would lose part of its name.
+	if plainStyles[style] {
+		for _, suffix := range styleSuffixes {
+			if trimmed, found := strings.CutSuffix(v.family, suffix.suffix); found {
+				return variant{family: trimmed, bold: suffix.bold, italic: suffix.italic}
+			}
+		}
+	}
+	return v
+}
+
+// isSlanted reports whether a subfamily name describes an angled face.
+//
+// Three words for the same thing, and a font that uses the third would
+// otherwise be filed as a second regular and quietly replace the first.
+func isSlanted(style string) bool {
+	for _, word := range []string{"italic", "oblique", "slanted"} {
+		if strings.Contains(style, word) {
+			return true
+		}
+	}
+	return false
 }
 
 // Families returns the available family names, sorted.

@@ -1,0 +1,21 @@
+OCR-A (ocr-a-font 1.0) by John Sauter <J_Sauter@Empire.Net>
+Upstream: http://sourceforge.net/projects/ocr-a-font
+Obtained from the Debian package fonts-ocr-a 1.0-12 (Debian main / DFSG-free).
+
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: ocr-a-font
+Upstream-Contact: John Sauter <J_Sauter@Empire.Net>
+Source: http://sourceforge.net/projects/ocr-a-font
+
+Files: *
+Copyright:
+ 2004 John Sauter <J_Sauter@Empire.Net>
+License: public-domain
+
+License: public-domain
+ This software is released into the public domain.
+
+Files: debian/*
+Copyright:
+ 2007-2026 Alex Myczko <tar@debian.org>
+License: public-domain

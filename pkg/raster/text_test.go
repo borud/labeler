@@ -557,3 +557,100 @@ func TestLoadDirWalksSubdirectories(t *testing.T) {
 		t.Errorf("families did not grow: %v", fs.Families())
 	}
 }
+
+func TestFamilyStylesAreGrouped(t *testing.T) {
+	// A font whose name table folds the style into the family — "Libre Franklin
+	// Italic" with a subfamily of "Regular" — must not become a separate family
+	// holding one face that cannot be un-italicised.
+	families := mustFontSet(t).Families()
+
+	for _, family := range families {
+		for _, suffix := range []string{" italic", " oblique", " bold", " slanted"} {
+			if strings.HasSuffix(family, suffix) {
+				t.Errorf("family %q carries a style in its name", family)
+			}
+		}
+	}
+}
+
+func TestItalicIsDistinctFromRegular(t *testing.T) {
+	// If a slanted face were filed as another regular it would silently replace
+	// the upright one, and the family would render italic throughout.
+	fs := mustFontSet(t)
+
+	for _, family := range []string{"libre franklin", "libre baskerville", "ocr-b"} {
+		t.Run(family, func(t *testing.T) {
+			upright := textProps("Handgloves")
+			upright.Font = family
+
+			slanted := textProps("Handgloves")
+			slanted.Font = family
+			slanted.Italic = true
+
+			a, err := raster.DrawText(upright, 400, 40, testDPI, fs)
+			if err != nil {
+				t.Fatalf("DrawText: %v", err)
+			}
+			b, err := raster.DrawText(slanted, 400, 40, testDPI, fs)
+			if err != nil {
+				t.Fatalf("DrawText: %v", err)
+			}
+
+			if inkCount(a) == inkCount(b) {
+				t.Errorf("italic renders identically to regular (%d dots)", inkCount(a))
+			}
+		})
+	}
+}
+
+func TestOCRFamiliesAreWhole(t *testing.T) {
+	// The printer has OCR-A and OCR-B in firmware, so a label needing a machine
+	// readable line should be designable against the same shapes. OCR-A ships as
+	// three separate families and OCR-B names its slanted face "OCR B L".
+	families := mustFontSet(t).Families()
+
+	for _, want := range []string{"ocr-a", "ocr-b"} {
+		found := false
+		for _, family := range families {
+			if family == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s missing from %v", want, families)
+		}
+	}
+
+	for _, unwanted := range []string{"ocra", "ocrabold", "ocraitalic", "ocr b", "ocr b l"} {
+		for _, family := range families {
+			if family == unwanted {
+				t.Errorf("raw name %q leaked into the family list", unwanted)
+			}
+		}
+	}
+}
+
+func TestCondensedFacesAreNarrower(t *testing.T) {
+	// The reason condensed faces are bundled at all: a label is short and narrow,
+	// and these have to actually fit more across it.
+	fs := mustFontSet(t)
+
+	width := func(family string) int {
+		props := textProps("Sensor Regulering 38")
+		props.Font = family
+
+		layout, err := raster.LayoutText(props, 0, 0, testDPI, fs)
+		if err != nil {
+			t.Fatalf("LayoutText(%s): %v", family, err)
+		}
+		defer layout.Face.Close()
+		return layout.Width
+	}
+
+	wide := width("liberation sans")
+	for _, condensed := range []string{"dejavu sans condensed", "archivo narrow", "barlow condensed", "roboto condensed"} {
+		if got := width(condensed); got >= wide {
+			t.Errorf("%s is %d dots wide, not narrower than %d", condensed, got, wide)
+		}
+	}
+}
