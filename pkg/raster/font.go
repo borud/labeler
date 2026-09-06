@@ -291,6 +291,13 @@ func (fs *FontSet) register(name string, data []byte, source func() ([]byte, err
 	return nil
 }
 
+// A family is filed by name, bold and italic and nothing else. A face whose
+// weight falls between those — Medium, SemiBold, Black — lands on whichever of
+// the two it is nearest and quietly replaces what was there. That is why the
+// bundled families ship regular and bold only. A font directory holding a nine
+// weight family will keep two of them; adding a weight axis is the fix if that
+// ever matters.
+
 // splitFamilies are faces whose family name carries the style and cannot be
 // recovered from it by rule.
 //

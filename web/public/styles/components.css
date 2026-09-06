@@ -2,15 +2,18 @@
 
 /* CONTROLS */
 
+/* Buttons are rounded where structural elements are square. That is a
+ * deliberate exception in the design system, not an inconsistency. */
 .button {
     background: var(--surface);
     border: 1px solid var(--border-strong);
-    border-radius: var(--radius);
+    border-radius: var(--radius-btn);
     color: var(--text);
     cursor: pointer;
     font: inherit;
-    font-size: 13px;
-    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 11px;
     text-decoration: none;
     white-space: nowrap;
 }
@@ -40,7 +43,8 @@
 }
 
 .button-primary:hover:not(:disabled) {
-    filter: brightness(1.1);
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
 }
 
 .button-danger {
@@ -51,7 +55,7 @@
 .select {
     background: var(--surface);
     border: 1px solid var(--border-strong);
-    border-radius: var(--radius);
+    border-radius: var(--radius-card);
     color: var(--text);
     font: inherit;
     font-size: 13px;
@@ -95,14 +99,18 @@
 
 /* TOOLBAR */
 
+/* Zones are told apart by fill and elevation rather than by rules, so this
+ * carries a shadow instead of a border. */
 .toolbar {
     align-items: center;
     background: var(--surface);
-    border-bottom: 1px solid var(--border);
+    box-shadow: var(--shadow-sm);
     display: flex;
     flex-wrap: wrap;
     gap: var(--gap);
-    padding: 8px 12px;
+    padding: 6px 12px;
+    position: relative;
+    z-index: 3;
 }
 
 .toolbar-group {
@@ -122,7 +130,7 @@
     align-items: center;
     background: none;
     border: 1px solid transparent;
-    border-radius: var(--radius);
+    border-radius: var(--radius-btn);
     color: var(--text);
     cursor: pointer;
     display: flex;
@@ -146,9 +154,11 @@
 }
 
 .tool-label {
-    font-size: 10px;
-    letter-spacing: 0.01em;
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
     line-height: 1.2;
+    text-transform: uppercase;
     white-space: nowrap;
 }
 
@@ -163,13 +173,14 @@
 }
 
 .tool-primary:hover:not(:disabled) {
-    background: var(--accent);
-    filter: brightness(1.1);
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
 }
 
 .tool.is-active {
     background: var(--surface-sunken);
-    border-color: var(--selection);
+    border-color: var(--accent);
+    color: var(--accent);
 }
 
 .canvas-rotator {
@@ -242,13 +253,18 @@
  * that selecting a different object must not move anything else on the page.
  */
 
+/* Fixed height, always. Selecting a different object must not move the canvas
+ * underneath it: chasing controls around the page is what a side panel that
+ * grows with the selection does. */
 .properties {
     align-items: stretch;
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
+    background: var(--zone-properties);
+    box-shadow: var(--shadow-sm);
     display: flex;
     height: 128px;
     min-height: 128px;
+    position: relative;
+    z-index: 2;
 }
 
 .properties-groups {
@@ -271,13 +287,14 @@
 .group {
     border-right: 1px solid var(--border);
     flex: none;
-    padding: 8px 10px;
+    padding: 8px 12px;
 }
 
 .group-title {
     color: var(--text-muted);
-    font-size: 10px;
-    letter-spacing: 0.08em;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
     margin-bottom: 6px;
     text-transform: uppercase;
 }
@@ -313,7 +330,7 @@
 
 .canvas-scroll {
     align-items: safe center;
-    background: var(--surface-sunken);
+    background: var(--zone-canvas);
     display: flex;
     flex: 1;
     justify-content: safe center;
@@ -323,7 +340,7 @@
 }
 
 .canvas-stage {
-    box-shadow: 0 1px 6px rgb(0 0 0 / 25%);
+    box-shadow: var(--shadow-lg, 0 12px 32px rgb(0 0 0 / 22%));
     flex: none;
     position: relative;
 }
@@ -457,7 +474,7 @@
 /* A line where the row will land, rather than moving the list around under the
  * pointer while the drag is still in progress. */
 .object-row.is-drop-target {
-    box-shadow: 0 2px 0 -1px var(--selection);
+    box-shadow: 0 2px 0 -1px var(--accent);
 }
 
 .print-detail {
@@ -478,7 +495,7 @@
 
 .printer-row {
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: var(--radius-card);
     cursor: pointer;
     display: grid;
     gap: 1px;
@@ -490,8 +507,9 @@
 }
 
 .printer-row.is-chosen {
-    border-color: var(--selection);
-    box-shadow: inset 2px 0 0 var(--selection);
+    background: var(--surface);
+    border-color: var(--border-strong);
+    box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .printer-name {
@@ -535,7 +553,8 @@
 .object-row {
     align-items: baseline;
     border: 1px solid transparent;
-    border-radius: var(--radius);
+    border-left: 3px solid transparent;
+    border-radius: var(--radius-card);
     cursor: pointer;
     display: flex;
     gap: 6px;
@@ -546,9 +565,11 @@
     background: var(--surface-sunken);
 }
 
+/* A selected row is marked by a bar down its leading edge rather than by a
+ * ring around it, which is what the system does everywhere a row is chosen. */
 .object-row.is-selected {
-    background: var(--surface-sunken);
-    border-color: var(--selection);
+    background: var(--surface);
+    border-left-color: var(--accent);
 }
 
 .object-row.is-hidden {
@@ -611,7 +632,7 @@
 
 .field-label {
     color: var(--text-muted);
-    font-size: 12px;
+    font-size: 11px;
 }
 
 .field-control {
@@ -638,12 +659,12 @@
 
 .notice-info {
     background: var(--surface);
-    border-bottom: 1px solid var(--border);
+    box-shadow: var(--shadow-sm);
 }
 
 .notice-problem {
     background: var(--surface);
-    border-bottom: 2px solid var(--danger);
+    box-shadow: inset 0 -2px 0 var(--danger);
     color: var(--danger);
 }
 
@@ -660,20 +681,6 @@
 
 /* SETTINGS */
 
-.settings {
-    overflow: auto;
-    padding: 24px;
-}
-
-.settings-section {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    margin-bottom: 20px;
-    max-width: 900px;
-    padding: 16px;
-}
-
 .table {
     border-collapse: collapse;
     margin-bottom: 16px;
@@ -683,9 +690,9 @@
 .table th {
     border-bottom: 1px solid var(--border);
     color: var(--text-muted);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
     padding: 4px 8px;
     text-align: left;
     text-transform: uppercase;

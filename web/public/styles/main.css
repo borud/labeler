@@ -1,38 +1,59 @@
 /* Foundations: colour, type and page layout.
  *
- * The palette is deliberately neutral and high contrast. A label designer's job
- * is to show a one-bit black-on-white artefact honestly, so any colour in the
- * surrounding chrome that competes with the preview is working against the
- * user.
+ * The palette is the Modernist system from plan/design/design-input/tokens.css.
+ * Zones are told apart by fill rather than by borders, so the page reads as
+ * areas rather than as a grid of ruled boxes.
+ *
+ * Archivo is served from the same endpoint as the label fonts. The design asks
+ * for weight 800 on headings; the bundled family carries 400 and 700, because
+ * the font model files a face by family, bold and italic and nothing else.
  */
 
 :root {
-    --bg: #f4f5f7;
+    --bg: #f3f2f2;
     --surface: #ffffff;
-    --surface-sunken: #e9ebef;
-    --border: #c8ccd4;
-    --border-strong: #9aa1ad;
-    --text: #14171c;
-    --text-muted: #5b626e;
-    --accent: #1f5fbf;
+    --surface-sunken: #eae7e7;
+    --border: #d7d3d3;
+    --border-strong: #bab6b6;
+    --text: #201e1d;
+    --text-muted: #605d5d;
+    --accent: #ec3013;
+    --accent-hover: #dd2b0f;
     --accent-text: #ffffff;
-    --danger: #a32020;
-    --selection: #1f5fbf;
-    --focus: #1f5fbf;
+    --danger: #ae1800;
+    --focus: #ec3013;
+
+    /* Zone fills. The application uses these instead of dividers. */
+    --zone-rail: #eae7e7;
+    --zone-properties: #f8f4f4;
+    --zone-canvas: #d7d3d3;
+    --zone-panel: #f8f4f4;
 
     /* Chrome drawn on the label itself. The label is always white, whatever
-     * the interface theme, so these must not follow the theme: a handle filled
-     * with the dark theme's surface colour turns into a black block competing
-     * with the label's own ink.
+     * the interface theme, so these must not follow it: a handle filled with
+     * the dark theme's surface colour turns into a black block competing with
+     * the label's own ink.
      */
-    --canvas-select: #0f4fa8;
-    --canvas-guide: #6b7280;
+    --canvas-select: #ec3013;
+    --canvas-guide: #9b9797;
     --canvas-handle-fill: #ffffff;
+    --canvas-safe-margin: #c8c4c4;
 
-    --radius: 4px;
+    --shadow-sm: 0 1px 2px color-mix(in srgb, #2d2b2b 14%, transparent);
+    --shadow-md: 0 3px 10px color-mix(in srgb, #2d2b2b 16%, transparent);
+
+    /* Structural elements are square. Buttons and cards are not — a deliberate
+     * exception to the system's default of zero. */
+    --radius: 0;
+    --radius-btn: 6px;
+    --radius-card: 6px;
+
     --gap: 8px;
-    --font: system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font: "archivo", system-ui, -apple-system, sans-serif;
     --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+    --rail-width: 224px;
+    --panel-width: 300px;
 }
 
 /* The dark palette is defined once and applied three ways: by the system
@@ -43,32 +64,42 @@
  */
 @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-        --bg: #16181d;
-        --surface: #1e2127;
-        --surface-sunken: #14161a;
-        --border: #343943;
-        --border-strong: #545b68;
-        --text: #e8eaee;
-        --text-muted: #9aa1ad;
-        --accent: #5b9dff;
-        --accent-text: #0d1117;
-        --danger: #ff7b72;
-        --focus: #5b9dff;
+        --bg: #201e1d;
+        --surface: #2d2b2b;
+        --surface-sunken: #201e1d;
+        --border: #444141;
+        --border-strong: #605d5d;
+        --text: #f3f2f2;
+        --text-muted: #9b9797;
+        --accent: #ff563c;
+        --accent-hover: #ff9783;
+        --accent-text: #201e1d;
+        --danger: #ff9783;
+        --focus: #ff563c;
+        --zone-rail: #201e1d;
+        --zone-properties: #262424;
+        --zone-canvas: #171615;
+        --zone-panel: #262424;
     }
 }
 
 [data-theme="dark"] {
-    --bg: #16181d;
-    --surface: #1e2127;
-    --surface-sunken: #14161a;
-    --border: #343943;
-    --border-strong: #545b68;
-    --text: #e8eaee;
-    --text-muted: #9aa1ad;
-    --accent: #5b9dff;
-    --accent-text: #0d1117;
-    --danger: #ff7b72;
-    --focus: #5b9dff;
+    --bg: #201e1d;
+    --surface: #2d2b2b;
+    --surface-sunken: #201e1d;
+    --border: #444141;
+    --border-strong: #605d5d;
+    --text: #f3f2f2;
+    --text-muted: #9b9797;
+    --accent: #ff563c;
+    --accent-hover: #ff9783;
+    --accent-text: #201e1d;
+    --danger: #ff9783;
+    --focus: #ff563c;
+    --zone-rail: #201e1d;
+    --zone-properties: #262424;
+    --zone-canvas: #171615;
+    --zone-panel: #262424;
 }
 
 * {
@@ -85,7 +116,7 @@ body {
     background: var(--bg);
     color: var(--text);
     font-family: var(--font);
-    font-size: 14px;
+    font-size: 13px;
     line-height: 1.45;
 }
 
@@ -96,12 +127,15 @@ body {
 }
 
 h1 {
-    font-size: 20px;
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
     margin: 0;
 }
 
 h2 {
     font-size: 15px;
+    font-weight: 700;
     margin: 0;
 }
 
@@ -109,9 +143,18 @@ p {
     margin: 0 0 var(--gap);
 }
 
+/* Numbers that sit in columns have to line up, and a label editor is mostly
+ * numbers in columns. */
+.numeric,
+.input-number,
+.field-readonly,
+.mono {
+    font-variant-numeric: tabular-nums;
+}
+
 .hint {
     color: var(--text-muted);
-    font-size: 12px;
+    font-size: 11px;
     margin: var(--gap) 0 0;
 }
 
@@ -177,7 +220,7 @@ p {
     align-items: center;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: var(--radius-card);
     display: flex;
     gap: var(--gap);
     padding: 12px 16px;
@@ -195,17 +238,22 @@ p {
 
 .label-meta {
     color: var(--text-muted);
-    font-size: 12px;
+    font-size: 11px;
     margin: 2px 0 0;
 }
 
+/* The accent is reserved: primary action, template badge, selection. Using it
+ * anywhere else costs it its meaning. */
 .badge {
-    background: var(--surface-sunken);
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    font-size: 11px;
+    background: var(--accent);
+    border-radius: var(--radius-card);
+    color: var(--accent-text);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
     margin-left: var(--gap);
-    padding: 0 8px;
+    padding: 1px 7px;
+    text-transform: uppercase;
 }
 
 /* EDITOR */
@@ -224,23 +272,42 @@ p {
 }
 
 .editor-sidebar {
-    background: var(--surface);
-    border-right: 1px solid var(--border);
-    flex: 0 0 220px;
+    background: var(--zone-rail);
+    box-shadow: var(--shadow-md);
+    flex: 0 0 var(--rail-width);
     overflow-y: auto;
     padding: 12px;
+    position: relative;
+    z-index: 1;
 }
 
 .editor-print {
-    border-left: 1px solid var(--border);
-    border-right: none;
-    flex-basis: 260px;
+    background: var(--zone-panel);
+    flex-basis: var(--panel-width);
 }
 
+/* Small capitals over a section, the way the design labels every zone. */
 .sidebar-title {
     color: var(--text-muted);
-    font-size: 11px;
-    letter-spacing: 0.08em;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
     margin-bottom: var(--gap);
     text-transform: uppercase;
+}
+
+/* SETTINGS */
+
+.settings {
+    overflow: auto;
+    padding: 24px;
+}
+
+.settings-section {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    margin-bottom: 20px;
+    max-width: 900px;
+    padding: 16px;
 }
