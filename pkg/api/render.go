@@ -9,11 +9,12 @@ import (
 	"strconv"
 	"strings"
 
+	libmodel "github.com/borud/xprinter/pkg/model"
+
 	"github.com/borud/tspl/pkg/model"
 	"github.com/borud/tspl/pkg/printer"
 	"github.com/borud/tspl/pkg/raster"
 	"github.com/borud/tspl/pkg/store"
-	"github.com/borud/tspl/pkg/tspl"
 )
 
 // defaultPreviewScale magnifies the preview so a dot is visible on screen
@@ -78,21 +79,21 @@ func (s *Server) renderLabel(w http.ResponseWriter, r *http.Request) {
 
 // labelTSPL returns the exact bytes that would be sent to the printer.
 func (s *Server) labelTSPL(w http.ResponseWriter, r *http.Request) {
-	job, err := s.buildJob(r.Context(), r.PathValue("id"), r.URL.Query().Get("printer"), r.URL.Query().Get("target"), queryParams(r), 1, 1)
+	job, err := s.buildJob(r.Context(), r.PathValue("id"), r.URL.Query().Get("printer"), r.URL.Query().Get("target"), queryParams(r), 1)
 	if err != nil {
 		writeError(w, s.log, http.StatusBadRequest, err)
 		return
 	}
 
-	var buf bytes.Buffer
-	if err := tspl.WriteJob(&buf, job); err != nil {
-		writeError(w, s.log, http.StatusInternalServerError, err)
+	bytes, err := printer.BuildJob(job.Profile, job.Job)
+	if err != nil {
+		writeError(w, s.log, http.StatusBadRequest, err)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
-	w.Write(buf.Bytes())
+	w.Header().Set("Content-Length", strconv.Itoa(len(bytes)))
+	w.Write(bytes)
 }
 
 // printLabel renders a label and sends it to a printer.
@@ -103,73 +104,71 @@ func (s *Server) printLabel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	job, err := s.buildJob(r.Context(), r.PathValue("id"), req.PrinterID, req.Target, req.Params, req.Sets, req.Copies)
+	job, err := s.buildJob(r.Context(), r.PathValue("id"), req.PrinterID, req.Target, req.Params, req.Copies)
 	if err != nil {
 		writeError(w, s.log, http.StatusBadRequest, err)
 		return
 	}
 
-	// Serialize the job before opening the transport. A malformed job should
-	// fail without having claimed the printer, and without leaving a partial
-	// command stream in its buffer for the next job to trip over.
-	var buf bytes.Buffer
-	if err := tspl.WriteJob(&buf, job); err != nil {
-		writeError(w, s.log, http.StatusInternalServerError, err)
-		return
-	}
-
-	transport, err := printer.Open(r.Context(), job.Printer.Transport, s.log)
-	if err != nil {
+	if err := printer.Print(r.Context(), job.Target, job.Job, s.log); err != nil {
 		writeError(w, s.log, http.StatusBadGateway, err)
-		return
-	}
-	defer transport.Close()
-
-	if _, err := transport.Write(buf.Bytes()); err != nil {
-		writeError(w, s.log, http.StatusBadGateway, fmt.Errorf("send job to printer: %w", err))
 		return
 	}
 
 	s.log.Info("printed label",
-		"label", r.PathValue("id"), "printer", job.Printer.Name,
-		"sets", job.Sets, "copies", job.Copies, "bytes", buf.Len())
+		"label", r.PathValue("id"), "printer", job.Target, "copies", job.Job.Copies)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"printed": true,
-		"bytes":   buf.Len(),
-		"sets":    job.Sets,
-		"copies":  job.Copies,
+		"copies":  job.Job.Copies,
 	})
 }
 
+// printJob is everything needed to put one label on paper.
+type printJob struct {
+	Job printer.Job
+	// Target is where the job goes: a stored transport, or a device id that
+	// discovery returned. The driver resolves either.
+	Target  string
+	Profile libmodel.Profile
+}
+
 // buildJob assembles everything needed to print one label.
-func (s *Server) buildJob(ctx context.Context, labelID, printerID, target string, params map[string]string, sets, copies int) (tspl.Job, error) {
+func (s *Server) buildJob(ctx context.Context, labelID, printerID, target string, params map[string]string, copies int) (printJob, error) {
 	label, err := s.boundLabel(ctx, labelID, params)
 	if err != nil {
-		return tspl.Job{}, err
+		return printJob{}, err
 	}
 
-	prn, err := s.resolvePrinter(ctx, printerID, target)
+	destination, settings, profile, err := s.resolveDestination(ctx, printerID, target)
 	if err != nil {
-		return tspl.Job{}, err
+		return printJob{}, err
 	}
 
-	media, err := s.resolveMedia(ctx, label, prn.DPI)
+	media, err := s.resolveMedia(ctx, label, profile.DPI())
 	if err != nil {
-		return tspl.Job{}, err
+		return printJob{}, err
 	}
 
 	result, err := raster.Render(label, s.fonts)
 	if err != nil {
-		return tspl.Job{}, err
+		return printJob{}, err
 	}
 
-	return tspl.Job{
-		Bitmap:  result.Bitmap,
-		Media:   media,
-		Printer: prn,
-		Sets:    sets,
-		Copies:  copies,
+	if copies < 1 {
+		copies = 1
+	}
+
+	return printJob{
+		Job: printer.Job{
+			Media:   media,
+			Image:   result.Bitmap.Gray(),
+			Copies:  copies,
+			Density: settings.Density,
+			Speed:   settings.Speed,
+		},
+		Target:  destination,
+		Profile: profile,
 	}, nil
 }
 
@@ -182,42 +181,64 @@ func (s *Server) boundLabel(ctx context.Context, id string, params map[string]st
 	return label.Bind(params), nil
 }
 
-// resolvePrinter returns the named printer, or the only configured one when no
-// name is given.
+// resolveDestination decides where a job goes and what geometry to assume.
 //
-// Defaulting matters because the common installation has exactly one printer,
-// and making every caller name it would be ceremony. Defaulting when there are
-// several would be a guess, so that is an error instead.
-func (s *Server) resolvePrinter(ctx context.Context, id, target string) (model.Printer, error) {
-	if id != "" {
-		return s.store.GetPrinter(ctx, id)
+// A stored printer contributes its transport; a discovered device contributes
+// its id, which survives being unplugged and moved to another port in a way a
+// transport address does not. Either way the profile matters, because the print
+// head is narrower than the widest stock and content past it disappears.
+func (s *Server) resolveDestination(ctx context.Context, id, target string) (string, model.Printer, libmodel.Profile, error) {
+	if target != "" {
+		return target, model.Printer{}, s.profileForTarget(ctx, target), nil
 	}
 
-	// A discovered device is printed to as it was found, with the printer
-	// defaults, since there is no stored configuration to read.
-	if target != "" {
-		return model.Printer{
-			ID:        "",
-			Name:      target,
-			Transport: target,
-			DPI:       model.DefaultDPI,
-			Density:   8,
-			Speed:     4,
-			Direction: 1,
-		}, nil
+	if id != "" {
+		stored, err := s.store.GetPrinter(ctx, id)
+		if err != nil {
+			return "", model.Printer{}, printer.DefaultProfile(), err
+		}
+		return stored.Transport, stored, printer.DefaultProfile(), nil
 	}
 
 	printers, err := s.store.ListPrinters(ctx)
 	if err != nil {
-		return model.Printer{}, err
+		return "", model.Printer{}, printer.DefaultProfile(), err
 	}
-	switch len(printers) {
-	case 0:
-		return model.Printer{}, fmt.Errorf("no printer configured")
-	case 1:
-		return printers[0], nil
+	if len(printers) == 1 {
+		return printers[0].Transport, printers[0], printer.DefaultProfile(), nil
 	}
-	return model.Printer{}, fmt.Errorf("several printers are configured; name one")
+
+	devices, err := s.discover(ctx)
+	if err == nil && len(devices) == 1 && len(printers) == 0 {
+		return devices[0].ID, model.Printer{}, s.profileForTarget(ctx, devices[0].ID), nil
+	}
+
+	if len(printers) == 0 && len(devices) == 0 {
+		return "", model.Printer{}, printer.DefaultProfile(), fmt.Errorf("no printer found or configured")
+	}
+	return "", model.Printer{}, printer.DefaultProfile(), fmt.Errorf("several printers are available; choose one")
+}
+
+// profileForTarget looks up the geometry of a discovered device.
+//
+// Falling back to the default rather than failing keeps a label printable when
+// discovery cannot see the device — over the network, say — at the cost of
+// assuming this printer family's geometry.
+func (s *Server) profileForTarget(ctx context.Context, target string) libmodel.Profile {
+	devices, err := s.discover(ctx)
+	if err != nil {
+		return printer.DefaultProfile()
+	}
+
+	for _, d := range devices {
+		if d.ID != target && d.Target != target {
+			continue
+		}
+		if profile, ok := printer.ProfileFor(d.Model); ok {
+			return profile
+		}
+	}
+	return printer.DefaultProfile()
 }
 
 // resolveMedia returns the label's media.

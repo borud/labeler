@@ -432,7 +432,6 @@ update msg model =
                             ( model
                             , Api.printLabel editor.label.id
                                 destination
-                                1
                                 (Maybe.withDefault 1 (String.toInt editor.copies))
                                 editor.previewParams
                                 Printed
@@ -513,7 +512,7 @@ chosenDestination model editor =
                     Just (Api.Configured only.id)
 
                 ( Success [], Success [ only ] ) ->
-                    Just (Api.Discovered only.target)
+                    Just (Api.Discovered only.id)
 
                 _ ->
                     Nothing
@@ -876,7 +875,6 @@ printerFromForm forms =
             , dpi = 203
             , density = Maybe.withDefault 8 (String.toInt forms.printerDensity)
             , speed = Maybe.withDefault 4 (String.toInt forms.printerSpeed)
-            , direction = 1
             }
 
 

@@ -83,8 +83,8 @@ groupOf name options =
 deviceOption : Editor -> Device -> Html Msg
 deviceOption editor device =
     option
-        [ value ("device:" ++ device.target)
-        , selected (editor.destination == Just (Discovered device.target))
+        [ value ("device:" ++ device.id)
+        , selected (editor.destination == Just (Discovered device.id))
         ]
         [ text (Api.deviceName device) ]
 
@@ -135,24 +135,24 @@ chosen model editor =
         found =
             Api.withDefault [] editor.devices
 
-        byID id =
+        storedByID id =
             configured
                 |> List.filter (\p -> p.id == id)
                 |> List.head
                 |> Maybe.map (\p -> ( p.name, p.transport ))
 
-        byTarget target =
+        byID id =
             found
-                |> List.filter (\d -> d.target == target)
+                |> List.filter (\d -> d.id == id)
                 |> List.head
                 |> Maybe.map (\d -> ( Api.deviceName d, d.target ))
     in
     case editor.destination of
         Just (Configured id) ->
-            byID id
+            storedByID id
 
-        Just (Discovered target) ->
-            byTarget target
+        Just (Discovered id) ->
+            byID id
 
         Nothing ->
             case ( configured, found ) of

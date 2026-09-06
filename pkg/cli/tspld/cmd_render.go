@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/borud/tspl/pkg/printer"
 	"github.com/borud/tspl/pkg/raster"
 	"github.com/borud/tspl/pkg/store/sqlitestore"
-	"github.com/borud/tspl/pkg/tspl"
 )
 
 // renderCmd renders a stored label without going through the server.
@@ -63,18 +63,13 @@ func (c *renderCmd) Run(opt *Options) error {
 			return fmt.Errorf("media %q: %w", label.MediaID, err)
 		}
 
-		printers, err := db.ListPrinters(ctx)
+		job, err := printer.BuildJob(printer.DefaultProfile(), printer.Job{
+			Media: media, Image: result.Bitmap.Gray(), Copies: 1,
+		})
 		if err != nil {
 			return err
 		}
-		if len(printers) == 0 {
-			return fmt.Errorf("no printer configured")
-		}
-
-		if err := tspl.WriteJob(out, tspl.Job{
-			Bitmap: result.Bitmap, Media: media, Printer: printers[0],
-			Sets: 1, Copies: 1,
-		}); err != nil {
+		if _, err := out.Write(job); err != nil {
 			return err
 		}
 	} else if err := result.Bitmap.PNG(out, c.Scale); err != nil {

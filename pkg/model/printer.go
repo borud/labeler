@@ -18,10 +18,7 @@ type Printer struct {
 	// Density is the TSPL heat setting, 0-15. Higher is darker.
 	Density int `db:"density" json:"density"`
 	// Speed is the TSPL print speed in inches per second.
-	Speed int `db:"speed" json:"speed"`
-	// Direction is the TSPL DIRECTION parameter, 0 or 1. It selects which end
-	// of the label leaves the printer first.
-	Direction int      `db:"direction"  json:"direction"`
+	Speed     int      `db:"speed"      json:"speed"`
 	CreatedAt UnixTime `db:"created_at" json:"createdAt"`
 	UpdatedAt UnixTime `db:"updated_at" json:"updatedAt"`
 }
@@ -45,9 +42,6 @@ func (p Printer) Validate() error {
 	}
 	if p.Density < 0 || p.Density > 15 {
 		return fmt.Errorf("printer %q: density must be 0-15, got %d", p.ID, p.Density)
-	}
-	if p.Direction != 0 && p.Direction != 1 {
-		return fmt.Errorf("printer %q: direction must be 0 or 1, got %d", p.ID, p.Direction)
 	}
 	return nil
 }

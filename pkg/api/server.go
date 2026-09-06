@@ -6,9 +6,11 @@
 package api
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 
+	"github.com/borud/tspl/pkg/printer"
 	"github.com/borud/tspl/pkg/raster"
 	"github.com/borud/tspl/pkg/store"
 )
@@ -19,6 +21,10 @@ type Server struct {
 	fonts    *raster.FontSet
 	log      *slog.Logger
 	frontend http.Handler
+
+	// discover is a field so tests do not reach for whatever printer happens
+	// to be plugged into the machine running them.
+	discover func(context.Context) ([]printer.Device, error)
 }
 
 // New returns a Server. The frontend handler may be nil, in which case only the
@@ -27,7 +33,18 @@ func New(st store.Store, fonts *raster.FontSet, frontend http.Handler, log *slog
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Server{store: st, fonts: fonts, log: log, frontend: frontend}
+	return &Server{
+		store:    st,
+		fonts:    fonts,
+		log:      log,
+		frontend: frontend,
+		discover: printer.Discover,
+	}
+}
+
+// SetDiscoverer replaces printer discovery. Used by tests.
+func (s *Server) SetDiscoverer(discover func(context.Context) ([]printer.Device, error)) {
+	s.discover = discover
 }
 
 // Routes returns the HTTP handler for the whole application.

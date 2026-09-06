@@ -404,7 +404,6 @@ func TestPrinterValidate(t *testing.T) {
 		DPI:       model.DefaultDPI,
 		Density:   8,
 		Speed:     4,
-		Direction: 1,
 	}
 	if err := p.Validate(); err != nil {
 		t.Fatalf("valid printer rejected: %v", err)
@@ -416,7 +415,6 @@ func TestPrinterValidate(t *testing.T) {
 	}{
 		{"no transport scheme", func(p *model.Printer) { p.Transport = "/dev/usb/lp0" }},
 		{"density out of range", func(p *model.Printer) { p.Density = 16 }},
-		{"direction out of range", func(p *model.Printer) { p.Direction = 2 }},
 		{"zero dpi", func(p *model.Printer) { p.DPI = 0 }},
 	}
 	for _, tt := range tests {

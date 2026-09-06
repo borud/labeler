@@ -182,12 +182,20 @@ listPrinters toMsg =
 
 
 {-| A printer discovery found attached to the machine.
+
+The identifier to keep is `id`, not `target`. A target says where the printer is
+right now and changes when it is replugged or enumerated in a different order;
+the id is its serial number and survives that.
+
 -}
 type alias Device =
-    { target : String
-    , vendor : String
-    , product : String
-    , serial : String
+    { id : String
+    , stable : Bool
+    , target : String
+    , name : String
+    , model : String
+    , headWidthDots : Int
+    , recognised : Bool
     }
 
 
@@ -195,18 +203,11 @@ type alias Device =
 -}
 deviceName : Device -> String
 deviceName device =
-    case ( device.vendor, device.product ) of
-        ( "", "" ) ->
-            device.target
+    if device.name /= "" then
+        device.name
 
-        ( "", product ) ->
-            product
-
-        ( vendor, "" ) ->
-            vendor
-
-        ( vendor, product ) ->
-            vendor ++ " " ++ product
+    else
+        device.target
 
 
 discoverPrinters : (Result Http.Error (List Device) -> msg) -> Cmd msg
@@ -219,11 +220,14 @@ discoverPrinters toMsg =
 
 decodeDevice : D.Decoder Device
 decodeDevice =
-    D.map4 Device
+    D.map7 Device
+        (D.field "id" D.string)
+        (D.oneOf [ D.field "stable" D.bool, D.succeed True ])
         (D.field "target" D.string)
-        (optionalString "vendor")
-        (optionalString "product")
-        (optionalString "serial")
+        (optionalString "name")
+        (optionalString "model")
+        (D.oneOf [ D.field "headWidthDots" D.int, D.succeed 0 ])
+        (D.oneOf [ D.field "recognised" D.bool, D.succeed False ])
 
 
 optionalString : String -> D.Decoder String
@@ -246,8 +250,8 @@ returned. Naming them separately keeps "the printer we set up" and "the thing
 currently plugged in" from being confused for one another.
 
 -}
-printLabel : String -> Destination -> Int -> Int -> Dict String String -> (Result Http.Error () -> msg) -> Cmd msg
-printLabel labelId destination sets copies params toMsg =
+printLabel : String -> Destination -> Int -> Dict String String -> (Result Http.Error () -> msg) -> Cmd msg
+printLabel labelId destination copies params toMsg =
     let
         ( key, value ) =
             case destination of
@@ -263,7 +267,6 @@ printLabel labelId destination sets copies params toMsg =
             Http.jsonBody
                 (E.object
                     [ ( key, E.string value )
-                    , ( "sets", E.int sets )
                     , ( "copies", E.int copies )
                     , ( "params", E.dict identity E.string params )
                     ]

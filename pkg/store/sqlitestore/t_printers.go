@@ -9,7 +9,7 @@ import (
 	"github.com/borud/tspl/pkg/model"
 )
 
-const printerColumns = `id, name, transport, dpi, density, speed, direction, created_at, updated_at`
+const printerColumns = `id, name, transport, dpi, density, speed, created_at, updated_at`
 
 type printerStmts struct {
 	insert dbx.EntityQueryRowxFunc[model.Printer]
@@ -23,13 +23,13 @@ func newPrinterStmts(db *sqlx.DB) printerStmts {
 	return printerStmts{
 		insert: dbx.NewEntityQueryRowxFunc[model.Printer](db,
 			`INSERT INTO printers (`+printerColumns+`)
-			 VALUES (:id, :name, :transport, :dpi, :density, :speed, :direction, :created_at, :updated_at)
+			 VALUES (:id, :name, :transport, :dpi, :density, :speed, :created_at, :updated_at)
 			 RETURNING `+printerColumns),
 
 		update: dbx.NewEntityQueryRowxFunc[model.Printer](db,
 			`UPDATE printers
 			    SET name = :name, transport = :transport, dpi = :dpi, density = :density,
-			        speed = :speed, direction = :direction, updated_at = :updated_at
+			        speed = :speed, updated_at = :updated_at
 			  WHERE id = :id
 			 RETURNING `+printerColumns),
 

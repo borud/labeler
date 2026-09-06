@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"image/png"
 	"io"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/borud/tspl/pkg/api"
 	"github.com/borud/tspl/pkg/model"
+	"github.com/borud/tspl/pkg/printer"
 	"github.com/borud/tspl/pkg/raster"
 	"github.com/borud/tspl/pkg/store"
 	"github.com/borud/tspl/pkg/store/sqlitestore"
@@ -29,6 +31,13 @@ func TestMain(m *testing.M) {
 // seed data directly rather than through the API they are testing.
 func newServer(t *testing.T) (*httptest.Server, store.Store) {
 	t.Helper()
+	return newServerWithDevices(t, nil)
+}
+
+// newServerWithDevices runs the API with a fixed set of discovered printers, so
+// a test never depends on what happens to be plugged into the machine.
+func newServerWithDevices(t *testing.T, devices []printer.Device) (*httptest.Server, store.Store) {
+	t.Helper()
 
 	db, err := sqlitestore.Create(":memory:")
 	if err != nil {
@@ -40,7 +49,12 @@ func newServer(t *testing.T) (*httptest.Server, store.Store) {
 		t.Fatalf("create font set: %v", err)
 	}
 
-	srv := httptest.NewServer(api.New(db, fonts, nil, slog.Default()).Routes())
+	server := api.New(db, fonts, nil, slog.Default())
+	// No hardware: a test that passes only on the developer's desk is worse
+	// than no test.
+	server.SetDiscoverer(func(context.Context) ([]printer.Device, error) { return devices, nil })
+
+	srv := httptest.NewServer(server.Routes())
 	t.Cleanup(func() {
 		srv.Close()
 		db.Close()
@@ -112,7 +126,7 @@ func seedPrinter(t *testing.T, db store.Store, transport string) model.Printer {
 
 	p, err := db.CreatePrinter(t.Context(), model.Printer{
 		ID: "p1", Name: "test", Transport: transport,
-		DPI: model.DefaultDPI, Density: 8, Speed: 4, Direction: 1,
+		DPI: model.DefaultDPI, Density: 8, Speed: 4,
 	})
 	if err != nil {
 		t.Fatalf("seed printer: %v", err)
@@ -371,14 +385,22 @@ func TestLabelTSPL(t *testing.T) {
 		t.Fatalf("status = %d; body: %s", resp.StatusCode, body)
 	}
 
-	for _, want := range []string{"SIZE 400 dot,320 dot", "GAP 24 dot,0 dot", "CLS", "BITMAP 0,0,50,320,0,", "PRINT 1,1"} {
+	for _, want := range []string{"SIZE 50 mm,40 mm", "GAP 3 mm", "CLS", "BITMAP 0,0,50,320,0,", "PRINT 1,1"} {
 		if !bytes.Contains(body, []byte(want)) {
 			t.Errorf("missing %q", want)
 		}
 	}
+
+	// DIRECTION 0 puts the origin at the label's top-left, which is where the
+	// renderer draws from. Under DIRECTION 1 the image comes out rotated.
+	if !bytes.Contains(body, []byte("DIRECTION 0,")) {
+		t.Error("job does not set DIRECTION 0")
+	}
 }
 
 func TestTSPLNeedsAPrinter(t *testing.T) {
+	// With nothing configured and nothing attached there is no geometry to
+	// assume, so the job cannot be built.
 	srv, db := newServer(t)
 	seedMedia(t, db)
 	seedLabel(t, db)
@@ -395,7 +417,7 @@ func TestSeveralPrintersMustBeNamed(t *testing.T) {
 
 	for _, id := range []string{"p1", "p2"} {
 		if _, err := db.CreatePrinter(t.Context(), model.Printer{
-			ID: id, Name: id, Transport: "null://", DPI: model.DefaultDPI, Direction: 1,
+			ID: id, Name: id, Transport: "null://", DPI: model.DefaultDPI,
 		}); err != nil {
 			t.Fatalf("seed printer: %v", err)
 		}
@@ -403,6 +425,38 @@ func TestSeveralPrintersMustBeNamed(t *testing.T) {
 
 	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/labels/l1/tspl", nil), http.StatusBadRequest, nil)
 	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/labels/l1/tspl?printer=p2", nil), http.StatusOK, nil)
+}
+
+func TestLabelWiderThanTheHeadIsRejected(t *testing.T) {
+	// The head marks 864 dots but the printer feeds stock up to 116 mm, and the
+	// firmware clips without complaining. A label designed past that would lose
+	// its right-hand edge silently, so it fails instead.
+	srv, db := newServer(t)
+	seedPrinter(t, db, "null://")
+
+	if _, err := db.CreateMedia(t.Context(), model.Media{
+		ID: "wide", Name: "115 mm", Kind: model.MediaGap, WidthMM: 115, HeightMM: 40, GapMM: 3,
+	}); err != nil {
+		t.Fatalf("seed media: %v", err)
+	}
+	if _, err := db.CreateLabel(t.Context(), model.Label{
+		ID: "wide", Name: "wide", MediaID: "wide",
+		DPI: model.DefaultDPI, WidthDots: 920, HeightDots: 320,
+	}); err != nil {
+		t.Fatalf("seed label: %v", err)
+	}
+
+	resp := do(t, http.MethodGet, srv.URL+"/api/labels/wide/tspl", nil)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body: %s", resp.StatusCode, body)
+	}
+	if !bytes.Contains(body, []byte("864")) {
+		t.Errorf("error does not say how wide the head is: %s", body)
+	}
 }
 
 func TestPrintToAFile(t *testing.T) {
@@ -415,7 +469,7 @@ func TestPrintToAFile(t *testing.T) {
 
 	var got map[string]any
 	decodeBody(t, do(t, http.MethodPost, srv.URL+"/api/labels/l1/print", map[string]any{
-		"sets": 2, "copies": 3,
+		"copies": 3,
 	}), http.StatusOK, &got)
 
 	if got["printed"] != true {
@@ -426,8 +480,10 @@ func TestPrintToAFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read printed job: %v", err)
 	}
-	if !bytes.Contains(written, []byte("PRINT 2,3")) {
-		t.Error("the job did not reach the transport with the requested counts")
+	// One set of three copies: the driver prints a label repeatedly rather
+	// than repeating a set of labels.
+	if !bytes.Contains(written, []byte("PRINT 1,3")) {
+		t.Errorf("the job did not reach the transport with the requested copies:\n%s", written[:min(len(written), 120)])
 	}
 }
 
@@ -440,7 +496,7 @@ func TestPrintBindsTemplateParams(t *testing.T) {
 	seedPrinter(t, db, "file://"+path)
 
 	decodeBody(t, do(t, http.MethodPost, srv.URL+"/api/labels/l1/print", map[string]any{
-		"sets": 1, "copies": 1, "params": map[string]string{"sku": "ABC"},
+		"copies": 1, "params": map[string]string{"sku": "ABC"},
 	}), http.StatusOK, nil)
 
 	written, err := os.ReadFile(path)
@@ -461,7 +517,7 @@ func TestPrintToAnUnreachablePrinterIsABadGateway(t *testing.T) {
 	seedPrinter(t, db, "file:///no/such/directory/job.tspl")
 
 	decodeBody(t, do(t, http.MethodPost, srv.URL+"/api/labels/l1/print", map[string]any{
-		"sets": 1, "copies": 1,
+		"copies": 1,
 	}), http.StatusBadGateway, nil)
 }
 
@@ -485,8 +541,8 @@ func TestLabelWithMissingMediaStillPrints(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d; body: %s", resp.StatusCode, body)
 	}
-	if !bytes.Contains(body, []byte("SIZE 400 dot,320 dot")) {
-		t.Error("the label's own dimensions were not used")
+	if !bytes.Contains(body, []byte("SIZE 50 mm,40 mm")) {
+		t.Errorf("the label's own dimensions were not used:\n%s", body[:min(len(body), 120)])
 	}
 }
 
@@ -495,7 +551,7 @@ func TestPrinterCRUD(t *testing.T) {
 
 	var created model.Printer
 	decodeBody(t, do(t, http.MethodPost, srv.URL+"/api/printers", model.Printer{
-		Name: "shelf", Transport: "tcp://printer.local:9100", Direction: 1,
+		Name: "shelf", Transport: "tcp://printer.local:9100",
 	}), http.StatusCreated, &created)
 
 	if created.DPI != model.DefaultDPI {
@@ -688,5 +744,91 @@ func TestPreviewReportsResolvedTextMetrics(t *testing.T) {
 	}
 	if metrics.LineHeightDots <= 0 || metrics.Lines <= 0 {
 		t.Errorf("incomplete metrics: %+v", metrics)
+	}
+}
+
+func TestPrinterSettingsReachTheJob(t *testing.T) {
+	// The stored heat and speed used to be dropped when printing moved to the
+	// driver library, which defaults them to its own values. A printer nobody
+	// configured leaves the machine alone; one that was configured does not.
+	srv, db := newServer(t)
+	seedMedia(t, db)
+	seedLabel(t, db, textObject("t", "settings"))
+
+	if _, err := db.CreatePrinter(t.Context(), model.Printer{
+		ID: "p1", Name: "configured", Transport: "null://",
+		DPI: model.DefaultDPI, Density: 11, Speed: 2,
+	}); err != nil {
+		t.Fatalf("seed printer: %v", err)
+	}
+
+	resp := do(t, http.MethodGet, srv.URL+"/api/labels/l1/tspl?printer=p1", nil)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d; body: %s", resp.StatusCode, body)
+	}
+
+	for _, want := range []string{"DENSITY 11", "SPEED 2"} {
+		if !bytes.Contains(body, []byte(want)) {
+			t.Errorf("missing %q in:\n%s", want, body[:min(len(body), 160)])
+		}
+	}
+}
+
+func TestDiscoveredPrintersAreIdentified(t *testing.T) {
+	// The dropdown has to name a printer in a way a person recognises, and the
+	// id has to be the stable one: a target says where the printer is right
+	// now and changes when it is replugged.
+	srv, _ := newServerWithDevices(t, []printer.Device{{
+		ID: "S420BUH123456789", Stable: true,
+		Target: "usb:2d37:83d7/S420BUH123456789", Transport: "usb",
+		Name: "Xprinter XP-420B", Model: "XP-420B", Serial: "S420BUH123456789",
+		HeadWidthDots: 864, DotsPerMM: 8, Recognised: true,
+	}})
+
+	var devices []map[string]any
+	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/printers/discover", nil), http.StatusOK, &devices)
+
+	if len(devices) != 1 {
+		t.Fatalf("got %d devices, want 1", len(devices))
+	}
+	if devices[0]["id"] != "S420BUH123456789" {
+		t.Errorf("id = %v, want the serial", devices[0]["id"])
+	}
+	if devices[0]["name"] != "Xprinter XP-420B" {
+		t.Errorf("name = %v", devices[0]["name"])
+	}
+	// The head width has to reach the client so it can warn about a label
+	// wider than the printer can mark.
+	if devices[0]["headWidthDots"] != float64(864) {
+		t.Errorf("headWidthDots = %v, want 864", devices[0]["headWidthDots"])
+	}
+}
+
+func TestPrintingToADiscoveredDeviceUsesItsID(t *testing.T) {
+	// Printing to something discovery found must not require configuring it
+	// first: plug a printer in, press print.
+	path := t.TempDir() + "/job.tspl"
+
+	srv, db := newServerWithDevices(t, []printer.Device{{
+		ID: "file://" + path, Stable: true, Target: "file://" + path,
+		Transport: "file", Name: "test sink", HeadWidthDots: 864, DotsPerMM: 8,
+	}})
+	seedMedia(t, db)
+	seedLabel(t, db, textObject("t", "discovered"))
+
+	decodeBody(t, do(t, http.MethodPost, srv.URL+"/api/labels/l1/print", map[string]any{
+		"target": "file://" + path, "copies": 1,
+	}), http.StatusOK, nil)
+
+	written, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read printed job: %v", err)
+	}
+	if !bytes.Contains(written, []byte("PRINT 1,1")) {
+		t.Error("the job did not reach the discovered device")
 	}
 }

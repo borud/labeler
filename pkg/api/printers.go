@@ -24,7 +24,7 @@ func (s *Server) listPrinters(w http.ResponseWriter, r *http.Request) {
 // up to print on. A device can be printed to without being configured first,
 // which is what makes plugging a printer in and pressing print work.
 func (s *Server) discoverPrinters(w http.ResponseWriter, r *http.Request) {
-	devices, err := printer.Discover(r.Context())
+	devices, err := s.discover(r.Context())
 	if err != nil {
 		// A machine with no USB permissions, or none of the buses a build can
 		// see, is not an error the user can act on from here.

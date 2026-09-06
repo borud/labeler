@@ -67,7 +67,7 @@ func testLabel(id string) model.Label {
 func testPrinter(id string) model.Printer {
 	return model.Printer{
 		ID: id, Name: "XP-420B", Transport: "null://",
-		DPI: model.DefaultDPI, Density: 8, Speed: 4, Direction: 1,
+		DPI: model.DefaultDPI, Density: 8, Speed: 4,
 	}
 }
 
@@ -440,7 +440,7 @@ func TestPrinterRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetPrinter: %v", err)
 	}
-	if got.Transport != "null://" || got.Density != 8 || got.Speed != 4 || got.Direction != 1 {
+	if got.Transport != "null://" || got.Density != 8 || got.Speed != 4 {
 		t.Errorf("printer did not round-trip: %+v", got)
 	}
 
