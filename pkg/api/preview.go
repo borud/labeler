@@ -31,6 +31,10 @@ type previewResponse struct {
 	// selection outline around what was really rendered rather than around the
 	// size someone typed.
 	Sizes map[string]raster.Size `json:"sizes"`
+	// Text reports the metrics each text object was laid out with, so an editor
+	// can set a text box at the size it will actually print rather than at the
+	// size that was asked for.
+	Text map[string]raster.TextMetrics `json:"text"`
 }
 
 // preview renders a label supplied in the request rather than one from the
@@ -72,6 +76,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, previewResponse{
 		PNG:   dataURL("image/png", png.Bytes()),
 		Sizes: result.Sizes,
+		Text:  result.Text,
 	})
 }
 

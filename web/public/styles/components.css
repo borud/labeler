@@ -371,7 +371,6 @@
     border-radius: 2px;
     color: var(--text);
     font-family: var(--font);
-    line-height: 1.15;
     margin: 0;
     /* The box approximates the real face, so text that fits the label can still
      * overflow here. Scrolling beats clipping the line being typed. */

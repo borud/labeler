@@ -4,6 +4,7 @@ module Api exposing
     , Preview
     , RemoteData(..)
     , Size
+    , TextMetrics
     , createLabel
     , createMedia
     , createPrinter
@@ -283,11 +284,26 @@ type Destination
 type alias Preview =
     { png : String
     , sizes : Dict String Size
+    , text : Dict String TextMetrics
     }
 
 
 type alias Size =
     { w : Int, h : Int }
+
+
+{-| What the renderer settled on for a text object.
+
+Shrink-to-fit means the size on the object is a request, not a result, so an
+editor that wants to show text at the size it will print has no way to work it
+out for itself.
+
+-}
+type alias TextMetrics =
+    { sizePt : Float
+    , lineHeightDots : Int
+    , lines : Int
+    }
 
 
 {-| Render a label the editor is holding.
@@ -318,14 +334,23 @@ preview label scale params toMsg =
 
 decodePreview : D.Decoder Preview
 decodePreview =
-    D.map2 Preview
+    D.map3 Preview
         (D.field "png" D.string)
         (D.field "sizes" (D.dict decodeSize))
+        (D.oneOf [ D.field "text" (D.dict decodeTextMetrics), D.succeed Dict.empty ])
 
 
 decodeSize : D.Decoder Size
 decodeSize =
     D.map2 Size (D.field "w" D.int) (D.field "h" D.int)
+
+
+decodeTextMetrics : D.Decoder TextMetrics
+decodeTextMetrics =
+    D.map3 TextMetrics
+        (D.field "sizePt" D.float)
+        (D.field "lineHeightDots" D.int)
+        (D.field "lines" D.int)
 
 
 {-| The URL of the authoritative preview.

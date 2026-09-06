@@ -128,6 +128,7 @@ type alias Editor =
     , rendering : Bool
     , renderPending : Bool
     , sizes : Dict String Size
+    , textMetrics : Dict String Api.TextMetrics
 
     -- Layer reordering.
     , dragLayer : Maybe ObjectId
@@ -183,6 +184,7 @@ newEditor label =
     , rendering = False
     , renderPending = False
     , sizes = Dict.empty
+    , textMetrics = Dict.empty
     , dragLayer = Nothing
     , dropBefore = Nothing
     , editing = Nothing

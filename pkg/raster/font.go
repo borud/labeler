@@ -80,6 +80,61 @@ type variant struct {
 // already parsed font is cheap.
 type FontSet struct {
 	fonts map[variant]*sfnt.Font
+	// sources reads a face back as bytes, so the same font the renderer uses
+	// can be served to a browser. The bytes are re-read rather than retained,
+	// because a font is served once per browser cache and holding a second copy
+	// of thirty megabytes to save that is a poor trade.
+	sources map[variant]func() ([]byte, error)
+}
+
+// Face names one available face.
+type Face struct {
+	Family string `json:"family"`
+	Bold   bool   `json:"bold"`
+	Italic bool   `json:"italic"`
+}
+
+// Style returns the face's style as a URL path segment.
+func (f Face) Style() string {
+	switch {
+	case f.Bold && f.Italic:
+		return "bolditalic"
+	case f.Bold:
+		return "bold"
+	case f.Italic:
+		return "italic"
+	}
+	return "regular"
+}
+
+// Faces returns every available face, sorted by family and then by style.
+func (fs *FontSet) Faces() []Face {
+	faces := make([]Face, 0, len(fs.fonts))
+	for v := range fs.fonts {
+		faces = append(faces, Face{Family: v.family, Bold: v.bold, Italic: v.italic})
+	}
+
+	sort.Slice(faces, func(i, j int) bool {
+		if faces[i].Family != faces[j].Family {
+			return faces[i].Family < faces[j].Family
+		}
+		return faces[i].Style() < faces[j].Style()
+	})
+	return faces
+}
+
+// Bytes returns the font file for a face.
+//
+// This is what lets the designer set an edit box in the same font the renderer
+// will use. The two will still not look identical — the browser antialiases and
+// the printer cannot — but they share metrics, so a line breaks in the same
+// place and text that fits the box on screen fits it on the label.
+func (fs *FontSet) Bytes(family string, bold, italic bool) ([]byte, error) {
+	read, ok := fs.sources[variant{family: strings.ToLower(family), bold: bold, italic: italic}]
+	if !ok {
+		return nil, fmt.Errorf("no such face: %q bold=%v italic=%v", family, bold, italic)
+	}
+	return read()
 }
 
 // NewFontSet returns a font set holding only the built-in families.
@@ -109,13 +164,17 @@ func NewFontSet() (*FontSet, error) {
 		{variant{FamilyMono, true, true}, gomonobolditalic.TTF},
 	}
 
-	set := &FontSet{fonts: make(map[variant]*sfnt.Font, len(builtin))}
+	set := &FontSet{
+		fonts:   make(map[variant]*sfnt.Font, len(builtin)),
+		sources: make(map[variant]func() ([]byte, error), len(builtin)),
+	}
 	for _, b := range builtin {
 		f, err := sfnt.Parse(b.ttf)
 		if err != nil {
 			return nil, fmt.Errorf("parse built-in font %q: %w", b.v.family, err)
 		}
 		set.fonts[b.v] = f
+		set.sources[b.v] = staticSource(b.ttf)
 	}
 
 	if err := set.loadEmbedded(); err != nil {
@@ -136,11 +195,13 @@ func (fs *FontSet) loadEmbedded() error {
 			continue
 		}
 
-		data, err := embeddedFonts.ReadFile("fonts/" + entry.Name())
+		name := "fonts/" + entry.Name()
+
+		data, err := embeddedFonts.ReadFile(name)
 		if err != nil {
 			return fmt.Errorf("read embedded font %q: %w", entry.Name(), err)
 		}
-		if err := fs.register(entry.Name(), data); err != nil {
+		if err := fs.register(entry.Name(), data, embeddedSource(name)); err != nil {
 			return err
 		}
 	}
@@ -183,14 +244,28 @@ func (fs *FontSet) loadFile(path string) error {
 	if err != nil {
 		return fmt.Errorf("read font %q: %w", path, err)
 	}
-	return fs.register(path, data)
+	return fs.register(path, data, fileSource(path))
+}
+
+// The three ways a face's bytes can be recovered.
+
+func staticSource(data []byte) func() ([]byte, error) {
+	return func() ([]byte, error) { return data, nil }
+}
+
+func embeddedSource(name string) func() ([]byte, error) {
+	return func() ([]byte, error) { return embeddedFonts.ReadFile(name) }
+}
+
+func fileSource(path string) func() ([]byte, error) {
+	return func() ([]byte, error) { return os.ReadFile(path) }
 }
 
 // register parses a font and files it under the family and style it declares.
 //
 // The name table is the source of truth rather than the file name, so a family
 // dropped into the font directory appears under the name its designer gave it.
-func (fs *FontSet) register(name string, data []byte) error {
+func (fs *FontSet) register(name string, data []byte, source func() ([]byte, error)) error {
 	f, err := sfnt.Parse(data)
 	if err != nil {
 		return fmt.Errorf("parse font %q: %w", name, err)
@@ -210,7 +285,9 @@ func (fs *FontSet) register(name string, data []byte) error {
 		subfamily = "Regular"
 	}
 
-	fs.fonts[classify(family, subfamily)] = f
+	v := classify(family, subfamily)
+	fs.fonts[v] = f
+	fs.sources[v] = source
 	return nil
 }
 

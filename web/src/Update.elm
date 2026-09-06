@@ -329,6 +329,7 @@ update msg model =
                             { e
                                 | rendering = False
                                 , sizes = preview.sizes
+                                , textMetrics = preview.text
                                 , frames = e.frames ++ [ { png = preview.png, loaded = False } ]
                             }
                         )

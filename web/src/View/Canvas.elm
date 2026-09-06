@@ -24,6 +24,7 @@ import Html exposing (Html, div, img, text, textarea)
 import Html.Attributes as Attr exposing (class, classList, style)
 import Html.Events exposing (on, onInput)
 import Html.Keyed as Keyed
+import Dict
 import Json.Decode as D
 import Model exposing (Editor, Handle(..))
 import Svg exposing (Svg)
@@ -199,9 +200,23 @@ inlineEditor editor =
                 scale =
                     toFloat editor.scale
 
-                -- Points to dots at 203 dpi, then dots to screen pixels.
+                -- The size the renderer settled on, not the one asked for:
+                -- with shrink-to-fit those differ, and setting the box at the
+                -- requested size overflows a box the label has no trouble with.
+                metrics =
+                    Dict.get object.id editor.textMetrics
+
+                sizePt =
+                    metrics |> Maybe.map .sizePt |> Maybe.withDefault data.sizePt
+
+                -- Points to dots at the label's resolution, then dots to pixels.
                 fontPx =
-                    data.sizePt * toFloat editor.label.dpi / 72 * scale
+                    sizePt * toFloat editor.label.dpi / 72 * scale
+
+                lineHeightPx =
+                    metrics
+                        |> Maybe.map (\m -> toFloat m.lineHeightDots * scale)
+                        |> Maybe.withDefault (fontPx * 1.2)
             in
             textarea
                 [ class "canvas-editor"
@@ -213,6 +228,7 @@ inlineEditor editor =
                 , style "width" (px (round (toFloat b.w * scale)))
                 , style "height" (px (round (toFloat b.h * scale)))
                 , style "font-size" (String.fromFloat fontPx ++ "px")
+                , style "line-height" (String.fromFloat lineHeightPx ++ "px")
                 , style "font-family" (browserFont data.font)
                 , style "font-weight"
                     (if data.bold then
@@ -239,24 +255,27 @@ inlineEditor editor =
                 []
 
 
-{-| The closest face the browser can offer for a label font.
+{-| The label's own font, as the browser now has it.
 
-The real font lives on the server and is never sent here, so this can only pick
-a generic of the right kind. Getting the kind right is most of the benefit:
-editing a monospaced part number in a proportional font makes the columns the
-user is lining up disappear.
+The server serves every face it can render as a web font, so the edit box is
+set in the same family, weight and size the renderer will use. The two will
+never look identical — the browser antialiases and the printer has one bit per
+dot — but they share metrics, so a line wraps in the same place and text that
+fits the box on screen fits it on the label.
+
+The generic fallback only matters for the moment before the font arrives, and
+for a label referring to a family this build no longer has.
 
 -}
 browserFont : String -> String
 browserFont family =
+    "\"" ++ family ++ "\", " ++ fallbackFor family
+
+
+fallbackFor : String -> String
+fallbackFor family =
     if String.contains "mono" family || String.contains "code" family || String.contains "ocr" family then
         "ui-monospace, monospace"
-
-    else if String.contains "condensed" family || String.contains "narrow" family || String.contains "oswald" family then
-        -- Worth naming these specifically. The condensed families are the ones
-        -- most used here, and setting them in a normal-width face makes the box
-        -- overflow at a width the label has no trouble with.
-        "\"Arial Narrow\", \"Liberation Sans Narrow\", \"Helvetica Neue\", sans-serif"
 
     else if String.contains "serif" family || String.contains "baskerville" family || String.contains "tinos" family then
         "serif"

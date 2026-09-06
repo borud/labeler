@@ -60,6 +60,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/printers/{id}", s.deletePrinter)
 
 	mux.HandleFunc("GET /api/fonts", s.listFonts)
+	mux.HandleFunc("GET /api/fonts.css", s.fontStylesheet)
+	mux.HandleFunc("GET /api/fonts/{family}/{style}", s.fontFile)
 	mux.HandleFunc("GET /healthz", s.health)
 
 	if s.frontend != nil {
@@ -70,10 +72,4 @@ func (s *Server) Routes() http.Handler {
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-}
-
-// listFonts reports the font families available for text objects, so the
-// designer can offer exactly what the renderer can actually use.
-func (s *Server) listFonts(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.fonts.Families())
 }

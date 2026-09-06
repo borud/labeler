@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -553,5 +554,139 @@ func TestUnderscoreParamsAreNotTemplateSlots(t *testing.T) {
 
 	if !bytes.Equal(firstBody, secondBody) {
 		t.Error("a reserved parameter changed the rendered label")
+	}
+}
+
+func TestFontStylesheetDeclaresEveryFace(t *testing.T) {
+	// The editor sets its text box in the label's own font, which only works if
+	// the browser can fetch it. Declaring every face costs nothing, because a
+	// browser downloads a font only when something is actually set in it.
+	srv, _ := newServer(t)
+
+	resp := do(t, http.MethodGet, srv.URL+"/api/fonts.css", nil)
+	if got := resp.Header.Get("Content-Type"); !strings.HasPrefix(got, "text/css") {
+		t.Errorf("content type = %q, want text/css", got)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	css := string(body)
+
+	for _, want := range []string{`font-family: "liberation sans"`, "font-weight: 700", "font-style: italic", `format("truetype")`} {
+		if !strings.Contains(css, want) {
+			t.Errorf("stylesheet missing %q", want)
+		}
+	}
+
+	// Every family the render endpoint offers must be declared, or a label can
+	// name a font the editor cannot show.
+	var families []string
+	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/fonts", nil), http.StatusOK, &families)
+
+	for _, family := range families {
+		if !strings.Contains(css, `font-family: "`+family+`"`) {
+			t.Errorf("family %q is renderable but not declared in the stylesheet", family)
+		}
+	}
+}
+
+func TestFontFileIsServed(t *testing.T) {
+	srv, _ := newServer(t)
+
+	resp := do(t, http.MethodGet, srv.URL+"/api/fonts/liberation%20sans/regular.ttf", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Content-Type"); got != "font/ttf" {
+		t.Errorf("content type = %q, want font/ttf", got)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if len(body) < 1000 {
+		t.Errorf("font is %d bytes, which is not a font", len(body))
+	}
+	// A TrueType file starts with the sfnt version tag.
+	if !bytes.Equal(body[:4], []byte{0x00, 0x01, 0x00, 0x00}) {
+		t.Errorf("not a TrueType file: % x", body[:4])
+	}
+}
+
+func TestEveryDeclaredFaceCanBeFetched(t *testing.T) {
+	// A stylesheet naming a file that 404s leaves the editor silently falling
+	// back to a system font, which is the bug this whole endpoint exists to fix.
+	srv, _ := newServer(t)
+
+	resp := do(t, http.MethodGet, srv.URL+"/api/fonts.css", nil)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+
+	urls := regexp.MustCompile(`url\("([^"]+)"\)`).FindAllStringSubmatch(string(body), -1)
+	if len(urls) < 4 {
+		t.Fatalf("only %d faces declared", len(urls))
+	}
+
+	for _, match := range urls {
+		if got := do(t, http.MethodGet, srv.URL+match[1], nil); got.StatusCode != http.StatusOK {
+			t.Errorf("%s returned %d", match[1], got.StatusCode)
+		}
+	}
+}
+
+func TestUnknownFontStyleIsRejected(t *testing.T) {
+	srv, _ := newServer(t)
+
+	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/fonts/liberation%20sans/heavy.ttf", nil),
+		http.StatusBadRequest, nil)
+	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/fonts/no%20such%20font/regular.ttf", nil),
+		http.StatusNotFound, nil)
+}
+
+func TestPreviewReportsResolvedTextMetrics(t *testing.T) {
+	// Shrink-to-fit means the size on the object is a request, not a result, so
+	// the editor has no way to work out the printed size for itself.
+	srv, db := newServer(t)
+	seedMedia(t, db)
+
+	shrinking := textObject("t", "A sentence far too long for the box it is in")
+	shrinking.Text.SizePt = 24
+	shrinking.Text.Fit = true
+	shrinking.Text.Wrap = true
+	shrinking.W = 150
+	shrinking.H = 40
+
+	seedLabel(t, db, shrinking)
+
+	label, err := db.GetLabel(t.Context(), "l1")
+	if err != nil {
+		t.Fatalf("GetLabel: %v", err)
+	}
+
+	var got struct {
+		Text map[string]struct {
+			SizePt         float64 `json:"sizePt"`
+			LineHeightDots int     `json:"lineHeightDots"`
+			Lines          int     `json:"lines"`
+		} `json:"text"`
+	}
+	decodeBody(t, do(t, http.MethodPost, srv.URL+"/api/preview", map[string]any{
+		"label": label, "scale": 1,
+	}), http.StatusOK, &got)
+
+	metrics, ok := got.Text["t"]
+	if !ok {
+		t.Fatalf("no metrics reported: %+v", got.Text)
+	}
+	if metrics.SizePt >= 24 {
+		t.Errorf("reported %g pt, want less than the requested 24", metrics.SizePt)
+	}
+	if metrics.LineHeightDots <= 0 || metrics.Lines <= 0 {
+		t.Errorf("incomplete metrics: %+v", metrics)
 	}
 }
