@@ -2,12 +2,14 @@ module Model exposing
     ( Drag
     , DragMode(..)
     , Editor
+    , Frame
     , Handle(..)
     , Model
     , Notice
     , NoticeKind(..)
     , Forms
     , Page(..)
+    , Size
     , applyDrag
     , boundsOf
     , editorOf
@@ -104,11 +106,40 @@ type alias Editor =
     , selected : Maybe ObjectId
     , drag : Maybe Drag
     , scale : Int
-    , previewNonce : Int
     , saving : Bool
     , dirty : Bool
     , previewParams : Dict String String
+
+    -- Rendering state. See requestRender in Update for how these interact.
+    , frames : List Frame
+    , rendering : Bool
+    , renderPending : Bool
+    , sizes : Dict String Size
     }
+
+
+{-| One rendered image.
+
+Frames are kept in a list rather than swapped in place so that the previous one
+stays on screen until its replacement has decoded. Pointing an img at a new
+source tears down the old picture immediately, which at any frame rate reads as
+a flash on every keystroke.
+
+-}
+type alias Frame =
+    { png : String
+    , loaded : Bool
+    }
+
+
+{-| The footprint the renderer settled on for an object.
+
+A barcode or QR code sizes itself from its data, so the only way to draw a
+selection outline around what was really rendered is to be told.
+
+-}
+type alias Size =
+    { w : Int, h : Int }
 
 
 newEditor : Label -> Editor
@@ -117,10 +148,13 @@ newEditor label =
     , selected = Nothing
     , drag = Nothing
     , scale = 2
-    , previewNonce = 0
     , saving = False
     , dirty = False
     , previewParams = defaultParams label
+    , frames = []
+    , rendering = False
+    , renderPending = False
+    , sizes = Dict.empty
     }
 
 
@@ -236,21 +270,30 @@ An object's declared width and height are in its own coordinate space, so a
 quarter turn swaps them. The renderer does the same, which is what keeps the
 selection outline over the ink rather than beside it.
 
+The rendered sizes take precedence where they exist. For a barcode or QR code
+the declared size is only a request, and outlining the request rather than the
+result would draw a box that does not match what printed.
+
 -}
-boundsOf : Object -> { x : Int, y : Int, w : Int, h : Int }
-boundsOf object =
-    if Types.swapsAxes object.rotation then
-        { x = object.x, y = object.y, w = object.h, h = object.w }
+boundsOf : Dict String Size -> Object -> { x : Int, y : Int, w : Int, h : Int }
+boundsOf sizes object =
+    case Dict.get object.id sizes of
+        Just size ->
+            { x = object.x, y = object.y, w = size.w, h = size.h }
 
-    else
-        { x = object.x, y = object.y, w = object.w, h = object.h }
+        Nothing ->
+            if Types.swapsAxes object.rotation then
+                { x = object.x, y = object.y, w = object.h, h = object.w }
+
+            else
+                { x = object.x, y = object.y, w = object.w, h = object.h }
 
 
-handlePositions : Object -> List ( Handle, Int, Int )
-handlePositions object =
+handlePositions : Dict String Size -> Object -> List ( Handle, Int, Int )
+handlePositions sizes object =
     let
         b =
-            boundsOf object
+            boundsOf sizes object
     in
     [ ( NorthWest, b.x, b.y )
     , ( NorthEast, b.x + b.w, b.y )
@@ -261,8 +304,8 @@ handlePositions object =
 
 {-| The handle under a point, if any.
 -}
-handleAt : Int -> Object -> Int -> Int -> Maybe Handle
-handleAt scale object x y =
+handleAt : Dict String Size -> Int -> Object -> Int -> Int -> Maybe Handle
+handleAt sizes scale object x y =
     let
         reach =
             handleSize scale // 2 + 1
@@ -270,7 +313,7 @@ handleAt scale object x y =
         near ( _, hx, hy ) =
             abs (x - hx) <= reach && abs (y - hy) <= reach
     in
-    handlePositions object
+    handlePositions sizes object
         |> find near
         |> Maybe.map (\( handle, _, _ ) -> handle)
 
@@ -281,19 +324,19 @@ Later objects paint over earlier ones, so the last match is the one the user
 sees and therefore the one they mean.
 
 -}
-hitTest : List Object -> Int -> Int -> Maybe Object
-hitTest objects x y =
+hitTest : Dict String Size -> List Object -> Int -> Int -> Maybe Object
+hitTest sizes objects x y =
     objects
-        |> List.filter (\o -> not o.hidden && not o.locked && contains o x y)
+        |> List.filter (\o -> not o.hidden && not o.locked && contains sizes o x y)
         |> List.reverse
         |> List.head
 
 
-contains : Object -> Int -> Int -> Bool
-contains object x y =
+contains : Dict String Size -> Object -> Int -> Int -> Bool
+contains sizes object x y =
     let
         b =
-            boundsOf object
+            boundsOf sizes object
     in
     x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h
 

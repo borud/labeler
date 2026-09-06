@@ -45,6 +45,8 @@ type Msg
     | PointerDown Int Int
     | PointerMove Int Int
     | PointerUp
+    | Rendered (Result Http.Error Api.Preview)
+    | FrameLoaded String
       -- templates
     | SetTemplate Bool
     | SetPreviewParam String String
@@ -149,7 +151,7 @@ update msg model =
             ( model, Nav.pushUrl model.key (Route.toPath (Route.Editor id)) )
 
         GotLabel (Ok label) ->
-            ( { model | page = Editing (Model.newEditor label) }, Cmd.none )
+            requestRender { model | page = Editing (Model.newEditor label) }
 
         GotLabel (Err err) ->
             ( problem model ("Could not open the label: " ++ Api.errorToString err), Cmd.none )
@@ -161,9 +163,8 @@ update msg model =
             ( model, Api.createLabel (blankLabel mediaId) LabelCreated )
 
         LabelCreated (Ok label) ->
-            ( { model | page = Editing (Model.newEditor label) }
-            , Nav.replaceUrl model.key (Route.toPath (Route.Editor label.id))
-            )
+            requestRender { model | page = Editing (Model.newEditor label) }
+                |> withCmd (Nav.replaceUrl model.key (Route.toPath (Route.Editor label.id)))
 
         LabelCreated (Err err) ->
             ( problem model ("Could not create the label: " ++ Api.errorToString err), Cmd.none )
@@ -200,58 +201,97 @@ update msg model =
             )
 
         AddObject props ->
-            ( Model.mapEditor (addObject props) model |> touched, Cmd.none )
+            touched ( Model.mapEditor (addObject props) model, Cmd.none )
 
         DeleteSelected ->
-            ( Model.mapEditor deleteSelected model |> touched, Cmd.none )
+            touched ( Model.mapEditor deleteSelected model, Cmd.none )
 
         RotateSelected ->
-            ( Model.mapEditor (mapSelected (\o -> { o | rotation = Types.nextRotation o.rotation })) model |> touched
-            , Cmd.none
-            )
+            touched ( Model.mapEditor (mapSelected (\o -> { o | rotation = Types.nextRotation o.rotation })) model, Cmd.none )
 
         SelectObject id ->
             ( Model.mapEditor (\e -> { e | selected = id }) model, Cmd.none )
 
         RaiseSelected ->
-            ( Model.mapEditor (reorder 1) model |> touched, Cmd.none )
+            touched ( Model.mapEditor (reorder 1) model, Cmd.none )
 
         LowerSelected ->
-            ( Model.mapEditor (reorder -1) model |> touched, Cmd.none )
+            touched ( Model.mapEditor (reorder -1) model, Cmd.none )
 
         SetScale scale ->
-            ( Model.mapEditor (\e -> { e | scale = scale }) model, Cmd.none )
+            requestRender (Model.mapEditor (\e -> { e | scale = scale }) model)
 
         SetLabelName name ->
-            ( Model.mapEditor (\e -> { e | label = withName name e.label }) model |> touched, Cmd.none )
+            touched ( Model.mapEditor (\e -> { e | label = withName name e.label }) model, Cmd.none )
 
         UpdateSelected f ->
-            ( Model.mapEditor (mapSelected f) model |> touched, Cmd.none )
+            touched ( Model.mapEditor (mapSelected f) model, Cmd.none )
 
         PointerDown x y ->
             ( Model.mapEditor (startDrag x y) model, Cmd.none )
 
         PointerMove x y ->
-            ( Model.mapEditor (continueDrag x y) model, Cmd.none )
+            case Model.editorOf model |> Maybe.andThen .drag of
+                Nothing ->
+                    ( model, Cmd.none )
+
+                Just _ ->
+                    -- Render during the drag, not just at the end of it. With
+                    -- one render in flight at a time this costs nothing when
+                    -- the machine cannot keep up.
+                    requestRender (Model.mapEditor (continueDrag x y) model)
 
         PointerUp ->
-            ( Model.mapEditor endDrag model |> refreshPreview, Cmd.none )
+            case Model.editorOf model |> Maybe.andThen .drag of
+                Nothing ->
+                    ( model, Cmd.none )
+
+                Just _ ->
+                    touched ( Model.mapEditor endDrag model, Cmd.none )
+
+        Rendered (Ok preview) ->
+            let
+                shown =
+                    Model.mapEditor
+                        (\e ->
+                            { e
+                                | rendering = False
+                                , sizes = preview.sizes
+                                , frames = e.frames ++ [ { png = preview.png, loaded = False } ]
+                            }
+                        )
+                        model
+            in
+            if Maybe.map .renderPending (Model.editorOf shown) == Just True then
+                requestRender shown
+
+            else
+                ( shown, Cmd.none )
+
+        Rendered (Err err) ->
+            ( Model.mapEditor (\e -> { e | rendering = False }) model
+                |> (\m -> problem m ("Could not render the label: " ++ Api.errorToString err))
+            , Cmd.none
+            )
+
+        FrameLoaded png ->
+            -- Drop everything painted before this frame. Keeping the old one
+            -- until its replacement has decoded is what stops the canvas
+            -- flashing white on every keystroke.
+            ( Model.mapEditor (\e -> { e | frames = keepFrom png e.frames }) model, Cmd.none )
 
         SetTemplate isTemplate ->
-            ( Model.mapEditor (\e -> { e | label = withTemplate isTemplate e.label }) model |> touched
-            , Cmd.none
-            )
+            touched ( Model.mapEditor (\e -> { e | label = withTemplate isTemplate e.label }) model, Cmd.none )
 
         SetPreviewParam name value ->
-            ( Model.mapEditor
-                (\e -> { e | previewParams = Dict.insert name value e.previewParams })
-                model
-                |> refreshPreview
-            , Cmd.none
-            )
+            requestRender
+                (Model.mapEditor
+                    (\e -> { e | previewParams = Dict.insert name value e.previewParams })
+                    model
+                )
 
         DeclareSlots ->
-            ( Model.mapEditor declareSlots model |> touched, Cmd.none )
+            touched ( Model.mapEditor declareSlots model, Cmd.none )
 
         SetForm f ->
             ( Model.mapForms f model, Cmd.none )
@@ -333,21 +373,43 @@ update msg model =
 -- EDITOR OPERATIONS
 
 
-{-| Mark the label changed and ask for a fresh preview.
+{-| Mark the label changed and ask for a fresh render.
+-}
+touched : ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
+touched ( model, cmd ) =
+    Model.mapEditor (\e -> { e | dirty = True }) model
+        |> requestRender
+        |> withCmd cmd
 
-Every edit refreshes: the preview is the authoritative render, so leaving it
-stale would show the user something that is not what would print, which is the
-one thing this design exists to prevent.
+
+{-| Ask the server to render the working copy.
+
+At most one render is ever in flight. An edit arriving while one is running sets
+a flag instead of queuing, and the flag fires a single fresh render when the
+current one lands. Queuing would build a backlog of renders of states the user
+has already left; this way the preview always converges on the current document
+and the rate self-adjusts to whatever the machine can manage.
 
 -}
-touched : Model -> Model
-touched model =
-    Model.mapEditor (\e -> { e | dirty = True, previewNonce = e.previewNonce + 1 }) model
+requestRender : Model -> ( Model, Cmd Msg )
+requestRender model =
+    case Model.editorOf model of
+        Nothing ->
+            ( model, Cmd.none )
+
+        Just editor ->
+            if editor.rendering then
+                ( Model.mapEditor (\e -> { e | renderPending = True }) model, Cmd.none )
+
+            else
+                ( Model.mapEditor (\e -> { e | rendering = True, renderPending = False }) model
+                , Api.preview editor.label editor.scale editor.previewParams Rendered
+                )
 
 
-refreshPreview : Model -> Model
-refreshPreview model =
-    Model.mapEditor (\e -> { e | previewNonce = e.previewNonce + 1 }) model
+withCmd : Cmd Msg -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
+withCmd extra ( model, cmd ) =
+    ( model, Cmd.batch [ extra, cmd ] )
 
 
 mapSelected : (Object -> Object) -> Editor -> Editor
@@ -457,12 +519,12 @@ own edge and would otherwise always lose.
 -}
 startDrag : Int -> Int -> Editor -> Editor
 startDrag x y editor =
-    case Model.selectedObject editor |> Maybe.andThen (\o -> Maybe.map (Tuple.pair o) (Model.handleAt editor.scale o x y)) of
+    case Model.selectedObject editor |> Maybe.andThen (\o -> Maybe.map (Tuple.pair o) (Model.handleAt editor.sizes editor.scale o x y)) of
         Just ( object, handle ) ->
             { editor | drag = Just (Drag object.id (Resizing handle) x y object) }
 
         Nothing ->
-            case Model.hitTest editor.label.objects x y of
+            case Model.hitTest editor.sizes editor.label.objects x y of
                 Just object ->
                     { editor
                         | selected = Just object.id
@@ -495,6 +557,23 @@ endDrag editor =
 
         Just _ ->
             { editor | drag = Nothing, dirty = True }
+
+
+
+{-| Keep the named frame and everything after it.
+-}
+keepFrom : String -> List Model.Frame -> List Model.Frame
+keepFrom png frames =
+    case frames of
+        [] ->
+            []
+
+        first :: rest ->
+            if first.png == png then
+                { first | loaded = True } :: rest
+
+            else
+                keepFrom png rest
 
 
 

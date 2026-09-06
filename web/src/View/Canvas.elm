@@ -4,9 +4,10 @@ module View.Canvas exposing (view)
 
 Three layers sit on top of each other, all the same size:
 
-1.  The preview, an `<img>` of the server's render. This is the authoritative
-    picture — the same bitmap the printer receives — so it is never redrawn
-    client-side and never approximated.
+1.  The preview: a stack of `<img>` frames of the server's render. This is the
+    authoritative picture — the same bitmap the printer receives — so it is
+    never redrawn client-side and never approximated. Frames stack rather than
+    swap so the previous one stays visible until its replacement has decoded.
 2.  An SVG overlay carrying the selection outline and resize handles. It is
     purely decorative and receives no pointer events.
 3.  A transparent surface that receives every pointer event.
@@ -18,10 +19,10 @@ pointer offsets against nested SVG nodes.
 
 -}
 
-import Api
 import Html exposing (Html, div, img)
-import Html.Attributes as Attr exposing (class, style)
+import Html.Attributes as Attr exposing (class, classList, style)
 import Html.Events exposing (on)
+import Html.Keyed as Keyed
 import Json.Decode as D
 import Model exposing (Editor, Handle(..))
 import Svg exposing (Svg)
@@ -48,18 +49,38 @@ view editor =
             , style "width" (px pixelWidth)
             , style "height" (px pixelHeight)
             ]
-            [ img
-                [ class "canvas-preview"
-                , Attr.src (Api.previewUrl label.id editor.scale editor.previewNonce editor.previewParams)
-                , Attr.alt "Label preview"
-                , Attr.width pixelWidth
-                , Attr.height pixelHeight
-                ]
-                []
+            [ frames editor
             , overlay editor
             , pointerSurface editor
             ]
         ]
+
+
+{-| The rendered frames, oldest first.
+
+Keyed by image so the virtual DOM keeps each element rather than reusing one and
+retargeting its source, which would defeat the whole point: the old picture has
+to stay on screen until the new one has decoded.
+
+-}
+frames : Editor -> Html Msg
+frames editor =
+    Keyed.node "div"
+        [ class "canvas-frames" ]
+        (List.map frame editor.frames)
+
+
+frame : Model.Frame -> ( String, Html Msg )
+frame f =
+    ( f.png
+    , img
+        [ classList [ ( "canvas-preview", True ), ( "is-loading", not f.loaded ) ]
+        , Attr.src f.png
+        , Attr.alt "Label preview"
+        , on "load" (D.succeed (FrameLoaded f.png))
+        ]
+        []
+    )
 
 
 {-| The selection outline and handles.
@@ -82,7 +103,7 @@ objectDecoration : Editor -> Object -> List (Svg Msg)
 objectDecoration editor object =
     let
         b =
-            Model.boundsOf object
+            Model.boundsOf editor.sizes object
 
         isSelected =
             editor.selected == Just object.id
@@ -107,7 +128,7 @@ objectDecoration editor object =
         []
 
     else if isSelected then
-        outline :: List.map (handle editor) (Model.handlePositions object)
+        outline :: List.map (handle editor) (Model.handlePositions editor.sizes object)
 
     else
         [ outline ]

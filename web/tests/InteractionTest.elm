@@ -9,6 +9,7 @@ when grabbed, or a resize that turns it inside out.
 
 -}
 
+import Dict
 import Expect
 import Model exposing (Drag, DragMode(..), Handle(..))
 import Test exposing (Test, describe, test)
@@ -40,6 +41,7 @@ suite =
         , handles
         , moving
         , resizing
+        , renderedSizes
         ]
 
 
@@ -48,12 +50,12 @@ hitTesting =
     describe "hit testing"
         [ test "finds an object under the pointer" <|
             \_ ->
-                Model.hitTest [ box "a" 10 20 100 50 ] 50 30
+                Model.hitTest Dict.empty [ box "a" 10 20 100 50 ] 50 30
                     |> Maybe.map .id
                     |> Expect.equal (Just "a")
         , test "misses outside the object" <|
             \_ ->
-                Model.hitTest [ box "a" 10 20 100 50 ] 5 5
+                Model.hitTest Dict.empty [ box "a" 10 20 100 50 ] 5 5
                     |> Expect.equal Nothing
         , test "includes the top and left edges but not the bottom and right" <|
             \_ ->
@@ -62,7 +64,7 @@ hitTesting =
                         [ box "a" 10 20 100 50 ]
 
                     at x y =
-                        Model.hitTest objects x y /= Nothing
+                        Model.hitTest Dict.empty objects x y /= Nothing
                 in
                 Expect.equal
                     { topLeft = at 10 20
@@ -79,7 +81,7 @@ hitTesting =
             \_ ->
                 -- Later objects paint over earlier ones, so the last match is
                 -- the one the user can actually see.
-                Model.hitTest [ box "under" 0 0 100 100, box "over" 0 0 100 100 ] 50 50
+                Model.hitTest Dict.empty [ box "under" 0 0 100 100, box "over" 0 0 100 100 ] 50 50
                     |> Maybe.map .id
                     |> Expect.equal (Just "over")
         , test "ignores hidden objects" <|
@@ -88,7 +90,7 @@ hitTesting =
                     hidden =
                         box "a" 0 0 100 100
                 in
-                Model.hitTest [ { hidden | hidden = True } ] 50 50
+                Model.hitTest Dict.empty [ { hidden | hidden = True } ] 50 50
                     |> Expect.equal Nothing
         , test "ignores locked objects" <|
             \_ ->
@@ -96,7 +98,7 @@ hitTesting =
                     locked =
                         box "a" 0 0 100 100
                 in
-                Model.hitTest [ { locked | locked = True } ] 50 50
+                Model.hitTest Dict.empty [ { locked | locked = True } ] 50 50
                     |> Expect.equal Nothing
         , test "sees through a hidden object to the one beneath" <|
             \_ ->
@@ -104,7 +106,7 @@ hitTesting =
                     hidden =
                         box "over" 0 0 100 100
                 in
-                Model.hitTest [ box "under" 0 0 100 100, { hidden | hidden = True } ] 50 50
+                Model.hitTest Dict.empty [ box "under" 0 0 100 100, { hidden | hidden = True } ] 50 50
                     |> Maybe.map .id
                     |> Expect.equal (Just "under")
         ]
@@ -115,7 +117,7 @@ bounds =
     describe "bounds"
         [ test "an unrotated object occupies its own width and height" <|
             \_ ->
-                Model.boundsOf (box "a" 10 20 100 50)
+                Model.boundsOf Dict.empty (box "a" 10 20 100 50)
                     |> Expect.equal { x = 10, y = 20, w = 100, h = 50 }
         , test "a quarter turn swaps width and height" <|
             \_ ->
@@ -126,7 +128,7 @@ bounds =
                     turned =
                         box "a" 10 20 100 50
                 in
-                Model.boundsOf { turned | rotation = Rotate90 }
+                Model.boundsOf Dict.empty { turned | rotation = Rotate90 }
                     |> Expect.equal { x = 10, y = 20, w = 50, h = 100 }
         , test "a half turn leaves the footprint alone" <|
             \_ ->
@@ -134,7 +136,7 @@ bounds =
                     turned =
                         box "a" 10 20 100 50
                 in
-                Model.boundsOf { turned | rotation = Rotate180 }
+                Model.boundsOf Dict.empty { turned | rotation = Rotate180 }
                     |> Expect.equal { x = 10, y = 20, w = 100, h = 50 }
         , test "hit testing follows the rotated footprint" <|
             \_ ->
@@ -147,8 +149,8 @@ bounds =
                 in
                 -- 100 x 20 turned a quarter is 20 x 100: tall, not wide.
                 Expect.equal
-                    ( Model.hitTest [ rotated ] 10 90 /= Nothing
-                    , Model.hitTest [ rotated ] 90 10 /= Nothing
+                    ( Model.hitTest Dict.empty [ rotated ] 10 90 /= Nothing
+                    , Model.hitTest Dict.empty [ rotated ] 90 10 /= Nothing
                     )
                     ( True, False )
         ]
@@ -159,7 +161,7 @@ handles =
     describe "resize handles"
         [ test "sits on each corner" <|
             \_ ->
-                Model.handlePositions (box "a" 10 20 100 50)
+                Model.handlePositions Dict.empty (box "a" 10 20 100 50)
                     |> Expect.equal
                         [ ( NorthWest, 10, 20 )
                         , ( NorthEast, 110, 20 )
@@ -168,13 +170,13 @@ handles =
                         ]
         , test "is found at its corner" <|
             \_ ->
-                Model.handleAt 1 (box "a" 10 20 100 50) 110 70
+                Model.handleAt Dict.empty 1 (box "a" 10 20 100 50) 110 70
                     |> Expect.equal (Just SouthEast)
         , test "is found slightly off its corner" <|
             \_ ->
                 -- A handle has to be grabbable at low magnification, where one
                 -- dot is one screen pixel.
-                Model.handleAt 1 (box "a" 10 20 100 50) 112 68
+                Model.handleAt Dict.empty 1 (box "a" 10 20 100 50) 112 68
                     |> Expect.equal (Just SouthEast)
         , test "shrinks in label dots as the view magnifies" <|
             \_ ->
@@ -189,11 +191,11 @@ handles =
                     ()
         , test "at high magnification a far away point misses" <|
             \_ ->
-                Model.handleAt 6 (box "a" 10 20 100 50) 118 78
+                Model.handleAt Dict.empty 6 (box "a" 10 20 100 50) 118 78
                     |> Expect.equal Nothing
         , test "is not found in the middle of the object" <|
             \_ ->
-                Model.handleAt 1 (box "a" 10 20 100 50) 60 45
+                Model.handleAt Dict.empty 1 (box "a" 10 20 100 50) 60 45
                     |> Expect.equal Nothing
         ]
 
@@ -331,4 +333,39 @@ resizing =
                         Model.applyDrag (dragFrom object (Resizing NorthWest)) 5000 5000
                 in
                 Expect.equal ( resized.x + resized.w, resized.y + resized.h ) ( 110, 70 )
+        ]
+
+
+renderedSizes : Test
+renderedSizes =
+    describe "rendered sizes"
+        [ test "a rendered size overrides the declared one" <|
+            \_ ->
+                -- A barcode sizes itself from its data, so the declared size is
+                -- only a request. Outlining the request would draw a box that
+                -- does not match what printed.
+                let
+                    sizes =
+                        Dict.fromList [ ( "a", { w = 240, h = 60 } ) ]
+                in
+                Model.boundsOf sizes (box "a" 10 20 1 60)
+                    |> Expect.equal { x = 10, y = 20, w = 240, h = 60 }
+        , test "hit testing follows the rendered size" <|
+            \_ ->
+                let
+                    sizes =
+                        Dict.fromList [ ( "a", { w = 240, h = 60 } ) ]
+
+                    objects =
+                        [ box "a" 10 20 1 60 ]
+                in
+                Expect.all
+                    [ \_ -> Expect.notEqual Nothing (Model.hitTest sizes objects 200 40)
+                    , \_ -> Expect.equal Nothing (Model.hitTest Dict.empty objects 200 40)
+                    ]
+                    ()
+        , test "an object with no rendered size keeps its declared one" <|
+            \_ ->
+                Model.boundsOf (Dict.fromList [ ( "other", { w = 9, h = 9 } ) ]) (box "a" 10 20 100 50)
+                    |> Expect.equal { x = 10, y = 20, w = 100, h = 50 }
         ]

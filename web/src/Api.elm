@@ -1,5 +1,7 @@
 module Api exposing
-    ( RemoteData(..)
+    ( Preview
+    , RemoteData(..)
+    , Size
     , createLabel
     , createMedia
     , createPrinter
@@ -13,6 +15,7 @@ module Api exposing
     , listLabels
     , listMedia
     , listPrinters
+    , preview
     , previewUrl
     , printLabel
     , saveLabel
@@ -196,6 +199,56 @@ printLabel labelId printerId sets copies params toMsg =
                 )
         , expect = Http.expectWhatever toMsg
         }
+
+
+{-| A rendered label and the geometry the renderer settled on.
+-}
+type alias Preview =
+    { png : String
+    , sizes : Dict String Size
+    }
+
+
+type alias Size =
+    { w : Int, h : Int }
+
+
+{-| Render a label the editor is holding.
+
+This posts the working copy rather than naming a stored label, because the
+server has never seen it. Rendering the stored one would show a picture of the
+last save: live-looking and wrong the moment anything is edited.
+
+The image comes back as a data URL because an img element can only issue a GET,
+and the document is far too large to put in a URL.
+
+-}
+preview : Label -> Int -> Dict String String -> (Result Http.Error Preview -> msg) -> Cmd msg
+preview label scale params toMsg =
+    Http.post
+        { url = Url.absolute [ "api", "preview" ] []
+        , body =
+            Http.jsonBody
+                (E.object
+                    [ ( "label", Types.encodeLabel label )
+                    , ( "scale", E.int scale )
+                    , ( "params", E.dict identity E.string params )
+                    ]
+                )
+        , expect = Http.expectJson toMsg decodePreview
+        }
+
+
+decodePreview : D.Decoder Preview
+decodePreview =
+    D.map2 Preview
+        (D.field "png" D.string)
+        (D.field "sizes" (D.dict decodeSize))
+
+
+decodeSize : D.Decoder Size
+decodeSize =
+    D.map2 Size (D.field "w" D.int) (D.field "h" D.int)
 
 
 {-| The URL of the authoritative preview.

@@ -45,6 +45,9 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/labels/{id}", s.getLabel)
 	mux.HandleFunc("PUT /api/labels/{id}", s.updateLabel)
 	mux.HandleFunc("DELETE /api/labels/{id}", s.deleteLabel)
+	// Previewing the working copy is a POST because the document travels in
+	// the request; the GET renders whatever is stored.
+	mux.HandleFunc("POST /api/preview", s.preview)
 	mux.HandleFunc("GET /api/labels/{id}/render.png", s.renderLabel)
 	mux.HandleFunc("GET /api/labels/{id}/tspl", s.labelTSPL)
 	mux.HandleFunc("POST /api/labels/{id}/print", s.printLabel)

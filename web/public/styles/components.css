@@ -170,6 +170,23 @@
     width: 100%;
 }
 
+/* Frames stack in one grid cell so the newest sits on top of the previous one.
+ * A frame that has not decoded yet is transparent, so nothing is ever visible
+ * except a fully painted picture. */
+.canvas-frames {
+    display: grid;
+    height: 100%;
+    width: 100%;
+}
+
+.canvas-frames > * {
+    grid-area: 1 / 1;
+}
+
+.canvas-preview.is-loading {
+    opacity: 0;
+}
+
 .canvas-overlay,
 .canvas-input {
     inset: 0;
