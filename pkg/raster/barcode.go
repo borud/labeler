@@ -176,9 +176,14 @@ func drawCaption(props model.BarcodeProps, width, dpi int, fonts *FontSet) (*Bit
 		sizePt = 8
 	}
 
+	font := props.Font
+	if font == "" {
+		font = FamilyDefault
+	}
+
 	text := model.TextProps{
 		Content: props.Data,
-		Font:    props.Font,
+		Font:    font,
 		SizePt:  sizePt,
 		Align:   model.AlignCenter,
 		VAlign:  model.VAlignTop,

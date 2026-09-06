@@ -1,6 +1,7 @@
 package raster
 
 import (
+	"embed"
 	"fmt"
 	iofs "io/fs"
 	"os"
@@ -25,22 +26,39 @@ import (
 	"golang.org/x/image/font/sfnt"
 )
 
-// Built-in font family names.
+// Font families that ship as Go source.
 //
-// These are the Go fonts, which ship as Go source under a BSD licence, so the
-// binary carries usable defaults with no font file to redistribute and no
-// licence to audit. Users add their own with LoadDir.
-//
-// The medium weight and small caps earn their place on a label specifically: a
-// heavier stem survives 203 dpi at small sizes far better than a regular one,
-// and small caps fit more characters into a fixed width than upper case does
-// without dropping to a size nobody can read.
+// The Go fonts are BSD licensed and compiled in as source, so these need no
+// font file at all. The medium weight and small caps earn their place on a
+// label specifically: a heavier stem survives 203 dpi at small sizes far better
+// than a regular one, and small caps fit more characters into a fixed width
+// than upper case does without dropping to a size nobody can read.
+// The names are unchanged from before the TrueType families were bundled, so
+// labels that already reference them keep rendering.
 const (
 	FamilySans       = "sans"
 	FamilySansMedium = "sans medium"
 	FamilySmallCaps  = "small caps"
 	FamilyMono       = "mono"
 )
+
+// FamilyDefault is what a new text object starts with.
+//
+// Liberation Sans rather than one of the Go fonts: it is drawn and hinted for
+// print, and at 203 dpi that shows.
+const FamilyDefault = "liberation sans"
+
+// embeddedFonts holds the bundled TrueType families.
+//
+// Liberation is SIL Open Font License 1.1 and DejaVu is the permissive
+// Bitstream Vera licence, both of which allow redistribution inside a binary;
+// the licence texts travel with them. They are here because they are drawn and
+// hinted for print rather than for screens, which at 203 dpi is a visible
+// difference — and because DejaVu Sans Condensed fits appreciably more
+// characters across a label than anything else in the set.
+//
+//go:embed fonts/*.ttf
+var embeddedFonts embed.FS
 
 // variant identifies one face within a family.
 type variant struct {
@@ -88,15 +106,42 @@ func NewFontSet() (*FontSet, error) {
 		{variant{FamilyMono, true, true}, gomonobolditalic.TTF},
 	}
 
-	fs := &FontSet{fonts: make(map[variant]*sfnt.Font, len(builtin))}
+	set := &FontSet{fonts: make(map[variant]*sfnt.Font, len(builtin))}
 	for _, b := range builtin {
 		f, err := sfnt.Parse(b.ttf)
 		if err != nil {
 			return nil, fmt.Errorf("parse built-in font %q: %w", b.v.family, err)
 		}
-		fs.fonts[b.v] = f
+		set.fonts[b.v] = f
 	}
-	return fs, nil
+
+	if err := set.loadEmbedded(); err != nil {
+		return nil, err
+	}
+	return set, nil
+}
+
+// loadEmbedded registers the bundled TrueType families.
+func (fs *FontSet) loadEmbedded() error {
+	entries, err := embeddedFonts.ReadDir("fonts")
+	if err != nil {
+		return fmt.Errorf("read embedded fonts: %w", err)
+	}
+
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".ttf") {
+			continue
+		}
+
+		data, err := embeddedFonts.ReadFile("fonts/" + entry.Name())
+		if err != nil {
+			return fmt.Errorf("read embedded font %q: %w", entry.Name(), err)
+		}
+		if err := fs.register(entry.Name(), data); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // LoadDir adds every TrueType and OpenType font in a directory, taking the
@@ -129,24 +174,30 @@ func (fs *FontSet) LoadDir(dir string) error {
 	})
 }
 
-// loadFile parses one font file and registers it under the family and style it
-// declares.
+// loadFile parses one font file from disk.
 func (fs *FontSet) loadFile(path string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("read font %q: %w", path, err)
 	}
+	return fs.register(path, data)
+}
 
+// register parses a font and files it under the family and style it declares.
+//
+// The name table is the source of truth rather than the file name, so a family
+// dropped into the font directory appears under the name its designer gave it.
+func (fs *FontSet) register(name string, data []byte) error {
 	f, err := sfnt.Parse(data)
 	if err != nil {
-		return fmt.Errorf("parse font %q: %w", path, err)
+		return fmt.Errorf("parse font %q: %w", name, err)
 	}
 
 	var buf sfnt.Buffer
 
 	family, err := f.Name(&buf, sfnt.NameIDFamily)
 	if err != nil {
-		return fmt.Errorf("font %q has no family name: %w", path, err)
+		return fmt.Errorf("font %q has no family name: %w", name, err)
 	}
 
 	// A missing subfamily is normal for some fonts; treat it as regular rather

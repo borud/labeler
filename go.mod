@@ -12,7 +12,12 @@ require (
 )
 
 require (
-	github.com/alecthomas/kong v1.16.1 // indirect
+	github.com/borud/xprinter v0.0.0-00010101000000-000000000000 // indirect
+	github.com/google/gousb v1.1.3 // indirect
+)
+
+require (
+	github.com/alecthomas/kong v1.16.1
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/golang-migrate/migrate/v4 v4.19.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
@@ -37,3 +42,5 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
+
+replace github.com/borud/xprinter => ../xprinter

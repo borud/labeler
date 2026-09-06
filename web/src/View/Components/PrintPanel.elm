@@ -1,11 +1,17 @@
 module View.Components.PrintPanel exposing (view)
 
 {-| Choosing a printer and sending the job.
+
+Configured printers and printers discovered on the machine share one dropdown.
+They answer different questions — what this installation is set up to print on,
+versus what is plugged in right now — but at the moment of pressing print the
+user only cares which piece of hardware the label comes out of.
+
 -}
 
-import Api exposing (RemoteData(..))
-import Html exposing (Html, a, button, div, input, label, li, p, span, text, ul)
-import Html.Attributes as Attr exposing (class, classList, disabled, href, title, type_, value)
+import Api exposing (Destination(..), Device, RemoteData(..))
+import Html exposing (Html, a, button, div, input, label, option, optgroup, p, select, span, text)
+import Html.Attributes as Attr exposing (class, disabled, href, selected, title, type_, value)
 import Html.Events exposing (onClick, onInput)
 import Model exposing (Editor, Model)
 import Types exposing (Printer)
@@ -17,7 +23,8 @@ view : Model -> Editor -> Html Msg
 view model editor =
     div [ class "print-panel" ]
         [ div [ class "sidebar-title" ] [ text "Print" ]
-        , printers model editor
+        , destinations model editor
+        , chosenDetail model editor
         , copies editor
         , printButton model editor
         , dirtyWarning editor
@@ -28,55 +35,135 @@ view model editor =
         ]
 
 
-printers : Model -> Editor -> Html Msg
-printers model editor =
-    case model.printers of
-        Success [] ->
-            div [ class "print-empty" ]
-                [ p [ class "hint" ] [ text "No printer configured." ]
-                , a [ class "button", href "/settings" ] [ text "Add one" ]
+{-| The dropdown of everywhere this label can go.
+-}
+destinations : Model -> Editor -> Html Msg
+destinations model editor =
+    let
+        configured =
+            Api.withDefault [] model.printers
+
+        found =
+            Api.withDefault [] editor.devices
+    in
+    if List.isEmpty configured && List.isEmpty found then
+        div [ class "print-empty" ]
+            [ p [ class "hint" ] [ text "No printer found or configured." ]
+            , a [ class "button", href "/settings" ] [ text "Add one" ]
+            ]
+
+    else
+        div [ class "field" ]
+            [ label [ class "field-label" ] [ text "Printer" ]
+            , div [ class "field-control" ]
+                [ select
+                    [ class "select"
+                    , onInput SelectDestination
+                    , Attr.attribute "aria-label" "Printer"
+                    ]
+                    (groupOf "Attached now" (List.map (deviceOption editor) found)
+                        ++ groupOf "Configured" (List.map (printerOption editor) configured)
+                    )
                 ]
-
-        Success available ->
-            ul [ class "printer-list" ] (List.map (printerRow model editor) available)
-
-        Loading ->
-            div [ class "hint" ] [ text "Looking for printers…" ]
-
-        _ ->
-            div [ class "hint" ] [ text "Could not list printers." ]
+            ]
 
 
-{-| One selectable printer.
+{-| Only label a group when there is something in it, and only when both kinds
+are present — a single list of printers does not need a heading over it.
+-}
+groupOf : String -> List (Html Msg) -> List (Html Msg)
+groupOf name options =
+    if List.isEmpty options then
+        []
 
-A single configured printer is selected without the user saying so, which is the
-common installation. Past that nothing is chosen for them, because printing on
-the wrong one wastes a label.
+    else
+        [ optgroup [ Attr.attribute "label" name ] options ]
+
+
+deviceOption : Editor -> Device -> Html Msg
+deviceOption editor device =
+    option
+        [ value ("device:" ++ device.target)
+        , selected (editor.destination == Just (Discovered device.target))
+        ]
+        [ text (Api.deviceName device) ]
+
+
+printerOption : Editor -> Printer -> Html Msg
+printerOption editor printer =
+    option
+        [ value ("printer:" ++ printer.id)
+        , selected (editor.destination == Just (Configured printer.id))
+        ]
+        [ text printer.name ]
+
+
+{-| What the chosen destination actually is.
+
+A printer named "XP-420B" tells you nothing about where the bytes go, and this
+application can just as easily write them to a file. Showing the target means
+nobody discovers by inspecting a stack of blank labels that they were printing
+into /tmp.
 
 -}
-printerRow : Model -> Editor -> Printer -> Html Msg
-printerRow model editor printer =
+chosenDetail : Model -> Editor -> Html Msg
+chosenDetail model editor =
+    case chosen model editor of
+        Just ( name, target ) ->
+            div [ class "print-detail" ]
+                [ span [ class "printer-name" ] [ text name ]
+                , span [ class "printer-transport mono", title target ] [ text target ]
+                ]
+
+        Nothing ->
+            p [ class "hint" ] [ text "Choose a printer." ]
+
+
+{-| The name and target of the destination that would be used.
+
+Nothing chosen falls back to the only candidate, which is the common
+installation. The fallback lives here and in Update because the view has to show
+the user what the button is about to do.
+
+-}
+chosen : Model -> Editor -> Maybe ( String, String )
+chosen model editor =
     let
-        onlyOne =
-            case model.printers of
-                Success [ _ ] ->
-                    True
+        configured =
+            Api.withDefault [] model.printers
+
+        found =
+            Api.withDefault [] editor.devices
+
+        byID id =
+            configured
+                |> List.filter (\p -> p.id == id)
+                |> List.head
+                |> Maybe.map (\p -> ( p.name, p.transport ))
+
+        byTarget target =
+            found
+                |> List.filter (\d -> d.target == target)
+                |> List.head
+                |> Maybe.map (\d -> ( Api.deviceName d, d.target ))
+    in
+    case editor.destination of
+        Just (Configured id) ->
+            byID id
+
+        Just (Discovered target) ->
+            byTarget target
+
+        Nothing ->
+            case ( configured, found ) of
+                ( [ only ], _ ) ->
+                    Just ( only.name, only.transport )
+
+                ( [], [ only ] ) ->
+                    Just ( Api.deviceName only, only.target )
 
                 _ ->
-                    False
-
-        isChosen =
-            editor.printer == Just printer.id || (editor.printer == Nothing && onlyOne)
-    in
-    li
-        [ classList [ ( "printer-row", True ), ( "is-chosen", isChosen ) ]
-        , onClick (SelectPrinter printer.id)
-        ]
-        [ span [ class "printer-name" ] [ text printer.name ]
-        , span [ class "printer-transport mono", title printer.transport ] [ text printer.transport ]
-        , span [ class "printer-settings" ]
-            [ text ("heat " ++ String.fromInt printer.density ++ " · " ++ String.fromInt printer.speed ++ " ips") ]
-        ]
+                    Nothing
 
 
 copies : Editor -> Html Msg
@@ -98,22 +185,10 @@ copies editor =
 
 printButton : Model -> Editor -> Html Msg
 printButton model editor =
-    let
-        havePrinter =
-            case model.printers of
-                Success [] ->
-                    False
-
-                Success _ ->
-                    True
-
-                _ ->
-                    False
-    in
     button
         [ class "button button-primary button-block button-icon"
         , onClick Print
-        , disabled (not havePrinter || editor.dirty)
+        , disabled (chosen model editor == Nothing || editor.dirty)
         ]
         [ Icons.print, span [] [ text "Print" ] ]
 

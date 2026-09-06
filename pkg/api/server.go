@@ -53,6 +53,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/labels/{id}/print", s.printLabel)
 
 	mux.HandleFunc("GET /api/printers", s.listPrinters)
+	mux.HandleFunc("GET /api/printers/discover", s.discoverPrinters)
 	mux.HandleFunc("POST /api/printers", s.createPrinter)
 	mux.HandleFunc("GET /api/printers/{id}", s.getPrinter)
 	mux.HandleFunc("PUT /api/printers/{id}", s.updatePrinter)

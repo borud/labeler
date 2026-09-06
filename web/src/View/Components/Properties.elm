@@ -13,7 +13,6 @@ than fit. The height never changes.
 -}
 
 import Api exposing (RemoteData(..))
-import Dict
 import Html exposing (Html, button, div, input, label, option, p, select, span, text, textarea)
 import Html.Attributes as Attr exposing (checked, class, classList, step, title, type_, value)
 import Html.Events exposing (onCheck, onClick, onInput)
@@ -52,7 +51,6 @@ view model editor =
                         :: geometry editor object
                         ++ propsFields model object
                     )
-        , templateGroup editor
         ]
 
 
@@ -443,61 +441,6 @@ contentFrom kind =
         |> List.filter (\c -> Types.qrKind c == kind)
         |> List.head
         |> Maybe.withDefault (PlainText "")
-
-
-
--- TEMPLATE
-
-
-templateGroup : Editor -> Html Msg
-templateGroup editor =
-    let
-        slots =
-            Types.slotsIn editor.label
-
-        declared =
-            List.map .name editor.label.params
-
-        undeclared =
-            List.filter (\name -> not (List.member name declared)) slots
-    in
-    div [ class "properties-template" ]
-        [ div [ class "group-title" ] [ text "Template" ]
-        , div [ class "group-fields" ]
-            (field "Is a template" [ checkbox "Template" editor.label.isTemplate SetTemplate ]
-                :: (if List.isEmpty slots then
-                        [ field "" [ span [ class "hint" ] [ text "Write {{name}} in any value to add a field." ] ] ]
-
-                    else
-                        List.map (slotField editor) slots ++ [ declareField undeclared ]
-                   )
-            )
-        ]
-
-
-slotField : Editor -> String -> Html Msg
-slotField editor name =
-    field name
-        [ input
-            [ class "input"
-            , value (Maybe.withDefault "" (Dict.get name editor.previewParams))
-            , Attr.placeholder "preview value"
-            , onInput (SetPreviewParam name)
-            ]
-            []
-        ]
-
-
-declareField : List String -> Html Msg
-declareField undeclared =
-    if List.isEmpty undeclared then
-        field "" [ span [ class "hint" ] [ text "Used for the preview and for printing." ] ]
-
-    else
-        field ""
-            [ button [ class "button", onClick DeclareSlots, title (String.join ", " undeclared) ]
-                [ text "Save as fields" ]
-            ]
 
 
 

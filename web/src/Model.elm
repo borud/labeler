@@ -16,6 +16,7 @@ module Model exposing
     , beginDrag
     , boundsOf
     , cursorFor
+    , editingText
     , editorOf
     , emptyForms
     , handleAt
@@ -30,6 +31,7 @@ module Model exposing
     , moveAbove
     , newEditor
     , selectedObject
+    , textAt
     )
 
 {-| Application state.
@@ -117,7 +119,8 @@ type alias Editor =
     , saving : Bool
     , dirty : Bool
     , previewParams : Dict String String
-    , printer : Maybe String
+    , destination : Maybe Api.Destination
+    , devices : RemoteData (List Api.Device)
     , copies : String
 
     -- Rendering state. See requestRender in Update for how these interact.
@@ -129,6 +132,9 @@ type alias Editor =
     -- Layer reordering.
     , dragLayer : Maybe ObjectId
     , dropBefore : Maybe ObjectId
+
+    -- The text object being edited directly on the canvas, if any.
+    , editing : Maybe ObjectId
     }
 
 
@@ -170,7 +176,8 @@ newEditor label =
     , saving = False
     , dirty = False
     , previewParams = defaultParams label
-    , printer = Nothing
+    , destination = Nothing
+    , devices = NotAsked
     , copies = "1"
     , frames = []
     , rendering = False
@@ -178,6 +185,7 @@ newEditor label =
     , sizes = Dict.empty
     , dragLayer = Nothing
     , dropBefore = Nothing
+    , editing = Nothing
     }
 
 
@@ -219,6 +227,43 @@ mapForms f model =
 
         _ ->
             model
+
+
+{-| The text object being edited on the canvas.
+
+Only text can be edited in place; there is nothing to type into a barcode that
+is not better done in a field with a symbology beside it.
+
+-}
+editingText : Editor -> Maybe ( Object, Types.TextData )
+editingText editor =
+    editor.editing
+        |> Maybe.andThen (\id -> find (\o -> o.id == id) editor.label.objects)
+        |> Maybe.andThen
+            (\object ->
+                case object.props of
+                    Text data ->
+                        Just ( object, data )
+
+                    _ ->
+                        Nothing
+            )
+
+
+{-| The text object at a point, if there is one.
+-}
+textAt : Editor -> Int -> Int -> Maybe ObjectId
+textAt editor x y =
+    hitTest editor.sizes editor.label.objects x y
+        |> Maybe.andThen
+            (\object ->
+                case object.props of
+                    Text _ ->
+                        Just object.id
+
+                    _ ->
+                        Nothing
+            )
 
 
 selectedObject : Editor -> Maybe Object

@@ -11,6 +11,7 @@ Three layers sit on top of each other, all the same size:
 2.  An SVG overlay carrying the selection outline and resize handles. It is
     purely decorative and receives no pointer events.
 3.  A transparent surface that receives every pointer event.
+4.  While a text object is being edited, a textarea over that object.
 
 Putting all input on one element means there is a single coordinate system to
 reason about. Hit-testing happens in Elm against the model, which is both
@@ -19,9 +20,9 @@ pointer offsets against nested SVG nodes.
 
 -}
 
-import Html exposing (Html, div, img)
+import Html exposing (Html, div, img, text, textarea)
 import Html.Attributes as Attr exposing (class, classList, style)
-import Html.Events exposing (on)
+import Html.Events exposing (on, onInput)
 import Html.Keyed as Keyed
 import Json.Decode as D
 import Model exposing (Editor, Handle(..))
@@ -52,6 +53,7 @@ view editor =
             [ frames editor
             , overlay editor
             , pointerSurface editor
+            , inlineEditor editor
             ]
         ]
 
@@ -167,8 +169,73 @@ pointerSurface editor =
         -- A drag that ends outside the canvas must still end. Without this the
         -- object would keep following the pointer after the button came up.
         , on "mouseleave" (D.succeed PointerLeave)
+
+        -- Double click rather than single: a single click has to stay
+        -- available for selecting and for starting a drag.
+        , on "dblclick" (pointerDecoder editor.scale (\x y -> EditTextAt x y))
         ]
         []
+
+
+{-| A text box positioned over the object being edited.
+
+The box shows the text in an approximation of the real face, because the browser
+cannot render the printer's own output. That is acceptable here: the label
+underneath keeps re-rendering as the user types, so the authoritative picture is
+never more than a moment behind and appears in full the instant the box closes.
+
+-}
+inlineEditor : Editor -> Html Msg
+inlineEditor editor =
+    case Model.editingText editor of
+        Nothing ->
+            text ""
+
+        Just ( object, data ) ->
+            let
+                b =
+                    Model.boundsOf editor.sizes object
+
+                scale =
+                    toFloat editor.scale
+
+                -- Points to dots at 203 dpi, then dots to screen pixels.
+                fontPx =
+                    data.sizePt * toFloat editor.label.dpi / 72 * scale
+            in
+            textarea
+                [ class "canvas-editor"
+                , Attr.id inlineEditorId
+                , Attr.value data.content
+                , Attr.attribute "autofocus" ""
+                , style "left" (px (round (toFloat b.x * scale)))
+                , style "top" (px (round (toFloat b.y * scale)))
+                , style "width" (px (round (toFloat b.w * scale)))
+                , style "height" (px (round (toFloat b.h * scale)))
+                , style "font-size" (String.fromFloat fontPx ++ "px")
+                , style "text-align" (Types.alignToString data.align)
+                , onInput SetEditingText
+                , on "blur" (D.succeed StopEditing)
+
+                -- Escape leaves the box. The text is already committed, so
+                -- this closes rather than reverts.
+                , on "keydown" (D.map escapeToStop (D.field "key" D.string))
+                ]
+                []
+
+
+inlineEditorId : String
+inlineEditorId =
+    "canvas-text-editor"
+
+
+escapeToStop : String -> Msg
+escapeToStop key =
+    if key == "Escape" then
+        StopEditing
+
+    else
+        NoOp
 
 
 {-| Read a mouse position and convert it to label dots.

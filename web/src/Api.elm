@@ -1,5 +1,7 @@
 module Api exposing
-    ( Preview
+    ( Destination(..)
+    , Device
+    , Preview
     , RemoteData(..)
     , Size
     , createLabel
@@ -8,6 +10,8 @@ module Api exposing
     , deleteLabel
     , deleteMedia
     , deletePrinter
+    , deviceName
+    , discoverPrinters
     , errorToString
     , fromResult
     , getLabel
@@ -176,6 +180,56 @@ listPrinters toMsg =
         }
 
 
+{-| A printer discovery found attached to the machine.
+-}
+type alias Device =
+    { target : String
+    , vendor : String
+    , product : String
+    , serial : String
+    }
+
+
+{-| Name a discovered device the way a person would recognise it.
+-}
+deviceName : Device -> String
+deviceName device =
+    case ( device.vendor, device.product ) of
+        ( "", "" ) ->
+            device.target
+
+        ( "", product ) ->
+            product
+
+        ( vendor, "" ) ->
+            vendor
+
+        ( vendor, product ) ->
+            vendor ++ " " ++ product
+
+
+discoverPrinters : (Result Http.Error (List Device) -> msg) -> Cmd msg
+discoverPrinters toMsg =
+    Http.get
+        { url = Url.absolute [ "api", "printers", "discover" ] []
+        , expect = Http.expectJson toMsg (D.list decodeDevice)
+        }
+
+
+decodeDevice : D.Decoder Device
+decodeDevice =
+    D.map4 Device
+        (D.field "target" D.string)
+        (optionalString "vendor")
+        (optionalString "product")
+        (optionalString "serial")
+
+
+optionalString : String -> D.Decoder String
+optionalString field =
+    D.oneOf [ D.field field D.string, D.succeed "" ]
+
+
 listFonts : (Result Http.Error (List String) -> msg) -> Cmd msg
 listFonts toMsg =
     Http.get
@@ -184,14 +238,30 @@ listFonts toMsg =
         }
 
 
-printLabel : String -> String -> Int -> Int -> Dict String String -> (Result Http.Error () -> msg) -> Cmd msg
-printLabel labelId printerId sets copies params toMsg =
+{-| Send a label to a printer.
+
+A destination is either a configured printer or a target that discovery
+returned. Naming them separately keeps "the printer we set up" and "the thing
+currently plugged in" from being confused for one another.
+
+-}
+printLabel : String -> Destination -> Int -> Int -> Dict String String -> (Result Http.Error () -> msg) -> Cmd msg
+printLabel labelId destination sets copies params toMsg =
+    let
+        ( key, value ) =
+            case destination of
+                Configured id ->
+                    ( "printerId", id )
+
+                Discovered target ->
+                    ( "target", target )
+    in
     Http.post
         { url = Url.absolute [ "api", "labels", labelId, "print" ] []
         , body =
             Http.jsonBody
                 (E.object
-                    [ ( "printerId", E.string printerId )
+                    [ ( key, E.string value )
                     , ( "sets", E.int sets )
                     , ( "copies", E.int copies )
                     , ( "params", E.dict identity E.string params )
@@ -199,6 +269,13 @@ printLabel labelId printerId sets copies params toMsg =
                 )
         , expect = Http.expectWhatever toMsg
         }
+
+
+{-| Where a job is going.
+-}
+type Destination
+    = Configured String
+    | Discovered String
 
 
 {-| A rendered label and the geometry the renderer settled on.

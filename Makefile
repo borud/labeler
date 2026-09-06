@@ -5,6 +5,11 @@ ARCHITECTURES := amd64 arm64
 MAINTAINER    := $(shell git config user.name) <$(shell git config user.email)>
 export MAINTAINER
 
+# USB discovery needs cgo, and only on macOS: on Linux the printer appears as a
+# character device and nothing extra is required. Cross builds therefore stay
+# static, which is what keeps deploying to the Raspberry Pi a copy of one file.
+NATIVE_CGO := $(if $(filter Darwin,$(shell uname -s)),1,0)
+
 TAG_VERSION := $(shell git describe --tags --abbrev=0 --match "$(COMPONENT)/*" 2>/dev/null || echo "unknown")
 BUILD_TIME  := $(shell date +"%Y-%m-%dT%H:%M")
 COMMITHASH  := $(shell git rev-parse --verify HEAD 2>/dev/null || echo "unknown")
@@ -64,7 +69,7 @@ build: frontend $(BINARIES)
 
 $(BINARIES):
 	@echo "*** building $@"
-	@cd cmd/$@ && CGO_ENABLED=0 go build -ldflags "$(LINKER_OPTS)" -trimpath -o ../../bin/$@
+	@cd cmd/$@ && CGO_ENABLED=$(NATIVE_CGO) go build -ldflags "$(LINKER_OPTS)" -trimpath -o ../../bin/$@
 
 build-linux: frontend
 	@for arch in $(ARCHITECTURES); do \

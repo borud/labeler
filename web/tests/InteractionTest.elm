@@ -45,6 +45,7 @@ suite =
         , contentResizing
         , cursors
         , reordering
+        , inPlaceEditing
         ]
 
 
@@ -573,4 +574,105 @@ reordering =
                     |> ids
                     |> List.sort
                     |> Expect.equal [ "a", "b", "c" ]
+        ]
+
+
+{-| A text object at (10, 20) measuring 100 x 50.
+-}
+textObject : String -> Object
+textObject id =
+    { id = id
+    , name = ""
+    , x = 10
+    , y = 20
+    , w = 100
+    , h = 50
+    , rotation = Rotate0
+    , locked = False
+    , hidden = False
+    , props =
+        Types.Text
+            { content = "hello"
+            , font = "liberation sans"
+            , sizePt = 12
+            , bold = False
+            , italic = False
+            , align = Types.AlignLeft
+            , valign = Types.VAlignTop
+            , lineSpacing = 0
+            , wrap = True
+            , fit = True
+            , invert = False
+            , smoothing = Types.NormalSmoothing
+            }
+    }
+
+
+editorWith : List Object -> Model.Editor
+editorWith objects =
+    Model.newEditor
+        { id = "l"
+        , name = ""
+        , mediaId = ""
+        , dpi = 203
+        , widthDots = 400
+        , heightDots = 320
+        , objects = objects
+        , isTemplate = False
+        , params = []
+        }
+
+
+inPlaceEditing : Test
+inPlaceEditing =
+    describe "editing text on the canvas"
+        [ test "finds a text object under the pointer" <|
+            \_ ->
+                Model.textAt (editorWith [ textObject "t" ]) 50 40
+                    |> Expect.equal (Just "t")
+        , test "ignores an object that is not text" <|
+            \_ ->
+                -- There is nothing useful to type into a barcode that is not
+                -- better done in a field with a symbology beside it.
+                Model.textAt (editorWith [ qrObject ]) 50 40
+                    |> Expect.equal Nothing
+        , test "misses empty canvas" <|
+            \_ ->
+                Model.textAt (editorWith [ textObject "t" ]) 300 300
+                    |> Expect.equal Nothing
+        , test "picks the topmost text object" <|
+            \_ ->
+                Model.textAt (editorWith [ textObject "under", textObject "over" ]) 50 40
+                    |> Expect.equal (Just "over")
+        , test "editingText yields nothing when nothing is being edited" <|
+            \_ ->
+                Model.editingText (editorWith [ textObject "t" ])
+                    |> Expect.equal Nothing
+        , test "editingText yields the object and its text" <|
+            \_ ->
+                let
+                    editor =
+                        editorWith [ textObject "t" ]
+                in
+                Model.editingText { editor | editing = Just "t" }
+                    |> Maybe.map (\( object, data ) -> ( object.id, data.content ))
+                    |> Expect.equal (Just ( "t", "hello" ))
+        , test "editingText refuses a non-text object" <|
+            \_ ->
+                -- The editing id can outlive the object it named, and opening a
+                -- text box over a barcode would be worse than opening none.
+                let
+                    editor =
+                        editorWith [ qrObject ]
+                in
+                Model.editingText { editor | editing = Just qrObject.id }
+                    |> Expect.equal Nothing
+        , test "editingText refuses an id that no longer exists" <|
+            \_ ->
+                let
+                    editor =
+                        editorWith [ textObject "t" ]
+                in
+                Model.editingText { editor | editing = Just "deleted" }
+                    |> Expect.equal Nothing
         ]

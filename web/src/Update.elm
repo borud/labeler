@@ -15,7 +15,8 @@ import Url exposing (Url)
 
 
 type Msg
-    = LinkClicked Browser.UrlRequest
+    = NoOp
+    | LinkClicked Browser.UrlRequest
     | UrlChanged Url
     | GotLabels (Result Http.Error (List Label))
     | GotMedia (Result Http.Error (List Media))
@@ -46,6 +47,9 @@ type Msg
     | PointerMove Int Int
     | PointerUp
     | PointerLeave
+    | EditTextAt Int Int
+    | SetEditingText String
+    | StopEditing
       -- layer reordering
     | LayerDragStart ObjectId
     | LayerDragOver ObjectId
@@ -67,7 +71,8 @@ type Msg
     | RemovePrinter String
     | SettingsChanged (Result Http.Error ())
       -- printing
-    | SelectPrinter String
+    | SelectDestination String
+    | GotDevices (Result Http.Error (List Api.Device))
     | SetCopies String
     | Print
     | Printed (Result Http.Error ())
@@ -134,6 +139,9 @@ goTo route model =
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
     case msg of
+        NoOp ->
+            ( model, Cmd.none )
+
         LinkClicked (Browser.Internal url) ->
             ( model, Nav.pushUrl model.key (Url.toString url) )
 
@@ -160,6 +168,7 @@ update msg model =
 
         GotLabel (Ok label) ->
             requestRender { model | page = Editing (Model.newEditor label) }
+                |> withCmd (Api.discoverPrinters GotDevices)
 
         GotLabel (Err err) ->
             ( problem model ("Could not open the label: " ++ Api.errorToString err), Cmd.none )
@@ -218,7 +227,7 @@ update msg model =
             touched ( Model.mapEditor (mapSelected (\o -> { o | rotation = Types.nextRotation o.rotation })) model, Cmd.none )
 
         SelectObject id ->
-            ( Model.mapEditor (\e -> { e | selected = id }) model, Cmd.none )
+            ( Model.mapEditor (\e -> { e | selected = id, editing = Nothing }) model, Cmd.none )
 
         RaiseSelected ->
             touched ( Model.mapEditor (reorder 1) model, Cmd.none )
@@ -237,6 +246,7 @@ update msg model =
 
         PointerDown x y ->
             ( Model.mapEditor (startDrag x y) model, Cmd.none )
+                |> leaveEditingUnless x y
 
         PointerMove x y ->
             case Model.editorOf model |> Maybe.andThen .drag of
@@ -269,6 +279,22 @@ update msg model =
                 Just _ ->
                     touched ( Model.mapEditor (\e -> { e | hover = Model.HoverNothing }) (Model.mapEditor endDrag model), Cmd.none )
 
+        EditTextAt x y ->
+            case Model.editorOf model |> Maybe.andThen (\e -> Model.textAt e x y) of
+                Just id ->
+                    ( Model.mapEditor (\e -> { e | editing = Just id, selected = Just id, drag = Nothing }) model
+                    , Cmd.none
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        SetEditingText content ->
+            touched ( Model.mapEditor (mapEditingText content) model, Cmd.none )
+
+        StopEditing ->
+            ( Model.mapEditor (\e -> { e | editing = Nothing }) model, Cmd.none )
+
         LayerDragStart id ->
             ( Model.mapEditor (\e -> { e | dragLayer = Just id, selected = Just id }) model, Cmd.none )
 
@@ -286,8 +312,11 @@ update msg model =
                 Nothing ->
                     ( model, Cmd.none )
 
-        SelectPrinter id ->
-            ( Model.mapEditor (\e -> { e | printer = Just id }) model, Cmd.none )
+        SelectDestination key ->
+            ( Model.mapEditor (\e -> { e | destination = destinationFromKey key }) model, Cmd.none )
+
+        GotDevices result ->
+            ( Model.mapEditor (\e -> { e | devices = Api.fromResult result }) model, Cmd.none )
 
         SetCopies copies ->
             ( Model.mapEditor (\e -> { e | copies = copies }) model, Cmd.none )
@@ -397,11 +426,11 @@ update msg model =
         Print ->
             case Model.editorOf model of
                 Just editor ->
-                    case chosenPrinter model editor of
-                        Just printerId ->
+                    case chosenDestination model editor of
+                        Just destination ->
                             ( model
                             , Api.printLabel editor.label.id
-                                printerId
+                                destination
                                 1
                                 (Maybe.withDefault 1 (String.toInt editor.copies))
                                 editor.previewParams
@@ -425,22 +454,65 @@ update msg model =
 
 
 
-{-| The printer to print on.
+{-| End in-place editing when the press was not inside the edited object.
 
-A single configured printer needs no choosing, which is the common installation;
-past that the user has to say, because guessing wrong wastes a label.
+Pressing somewhere else is how anyone leaves a text field, and leaving it open
+would let a drag start underneath the box that is capturing the keyboard.
 
 -}
-chosenPrinter : Model -> Editor -> Maybe String
-chosenPrinter model editor =
-    case editor.printer of
-        Just id ->
-            Just id
+leaveEditingUnless : Int -> Int -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
+leaveEditingUnless x y ( model, cmd ) =
+    case Model.editorOf model |> Maybe.andThen (\e -> Maybe.map (\id -> ( e, id )) e.editing) of
+        Nothing ->
+            ( model, cmd )
+
+        Just ( editor, id ) ->
+            if Model.textAt editor x y == Just id then
+                ( model, cmd )
+
+            else
+                ( Model.mapEditor (\e -> { e | editing = Nothing }) model, cmd )
+
+
+{-| The destination a select value names.
+
+Configured printers and discovered devices share one dropdown, so the value
+carries which kind it is.
+
+-}
+destinationFromKey : String -> Maybe Api.Destination
+destinationFromKey key =
+    case String.split ":" key of
+        "printer" :: rest ->
+            Just (Api.Configured (String.join ":" rest))
+
+        "device" :: rest ->
+            Just (Api.Discovered (String.join ":" rest))
+
+        _ ->
+            Nothing
+
+
+{-| Where to print.
+
+Nothing chosen falls back to the only thing available, which is the common
+installation. Past one candidate the user has to say, because guessing wrong
+wastes a label.
+
+-}
+chosenDestination : Model -> Editor -> Maybe Api.Destination
+chosenDestination model editor =
+    case editor.destination of
+        Just destination ->
+            Just destination
 
         Nothing ->
-            case model.printers of
-                Success [ only ] ->
-                    Just only.id
+            case ( model.printers, editor.devices ) of
+                ( Success [ only ], _ ) ->
+                    Just (Api.Configured only.id)
+
+                ( Success [], Success [ only ] ) ->
+                    Just (Api.Discovered only.target)
 
                 _ ->
                     Nothing
@@ -469,6 +541,34 @@ dropLayer snapshot editor =
 
         _ ->
             { editor | dragLayer = Nothing, dropBefore = Nothing }
+
+
+{-| Replace the content of the object being edited in place.
+-}
+mapEditingText : String -> Editor -> Editor
+mapEditingText content editor =
+    case editor.editing of
+        Nothing ->
+            editor
+
+        Just id ->
+            { editor
+                | label =
+                    mapObjects
+                        (List.map (applyTo id (setTextContent content)))
+                        editor.label
+            }
+
+
+setTextContent : String -> Object -> Object
+setTextContent content object =
+    case object.props of
+        Types.Text data ->
+            { object | props = Types.Text { data | content = content } }
+
+        _ ->
+            object
+
 
 
 -- EDITOR OPERATIONS

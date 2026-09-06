@@ -113,7 +113,7 @@ newObjects =
       , Icons.text
       , Text
             { content = "Text"
-            , font = "sans"
+            , font = "liberation sans"
             , sizePt = 12
             , bold = False
             , italic = False
@@ -121,10 +121,12 @@ newObjects =
             , valign = Types.VAlignTop
             , lineSpacing = 0
 
-            -- Reflow on by default: a text box that silently overflows when it
-            -- is narrowed is the more surprising of the two behaviours.
+            -- Both on by default. A text box that silently overflows when it
+            -- is narrowed is the more surprising of the two behaviours, and
+            -- between rewrapping and shrinking there is almost always a way to
+            -- make the words fit the box the user drew.
             , wrap = True
-            , fit = False
+            , fit = True
             , invert = False
             , smoothing = Types.NormalSmoothing
             }
@@ -139,7 +141,7 @@ newObjects =
             , data = "12345678"
             , moduleDots = 2
             , showText = True
-            , font = "sans"
+            , font = "liberation sans"
             , sizePt = 8
             }
       )

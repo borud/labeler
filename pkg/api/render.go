@@ -22,10 +22,14 @@ const defaultPreviewScale = 2
 
 // printRequest is the body of a print call.
 type printRequest struct {
-	PrinterID string            `json:"printerId"`
-	Sets      int               `json:"sets"`
-	Copies    int               `json:"copies"`
-	Params    map[string]string `json:"params,omitempty"`
+	PrinterID string `json:"printerId"`
+	// Target prints to a device that discovery found, without it having to be
+	// configured first. Plugging a printer in and pressing print is the case
+	// this exists for.
+	Target string            `json:"target,omitempty"`
+	Sets   int               `json:"sets"`
+	Copies int               `json:"copies"`
+	Params map[string]string `json:"params,omitempty"`
 }
 
 // renderLabel returns the label as a PNG.
@@ -74,7 +78,7 @@ func (s *Server) renderLabel(w http.ResponseWriter, r *http.Request) {
 
 // labelTSPL returns the exact bytes that would be sent to the printer.
 func (s *Server) labelTSPL(w http.ResponseWriter, r *http.Request) {
-	job, err := s.buildJob(r.Context(), r.PathValue("id"), r.URL.Query().Get("printer"), queryParams(r), 1, 1)
+	job, err := s.buildJob(r.Context(), r.PathValue("id"), r.URL.Query().Get("printer"), r.URL.Query().Get("target"), queryParams(r), 1, 1)
 	if err != nil {
 		writeError(w, s.log, http.StatusBadRequest, err)
 		return
@@ -99,7 +103,7 @@ func (s *Server) printLabel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	job, err := s.buildJob(r.Context(), r.PathValue("id"), req.PrinterID, req.Params, req.Sets, req.Copies)
+	job, err := s.buildJob(r.Context(), r.PathValue("id"), req.PrinterID, req.Target, req.Params, req.Sets, req.Copies)
 	if err != nil {
 		writeError(w, s.log, http.StatusBadRequest, err)
 		return
@@ -114,7 +118,7 @@ func (s *Server) printLabel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	transport, err := printer.Open(job.Printer.Transport)
+	transport, err := printer.Open(r.Context(), job.Printer.Transport, s.log)
 	if err != nil {
 		writeError(w, s.log, http.StatusBadGateway, err)
 		return
@@ -139,13 +143,13 @@ func (s *Server) printLabel(w http.ResponseWriter, r *http.Request) {
 }
 
 // buildJob assembles everything needed to print one label.
-func (s *Server) buildJob(ctx context.Context, labelID, printerID string, params map[string]string, sets, copies int) (tspl.Job, error) {
+func (s *Server) buildJob(ctx context.Context, labelID, printerID, target string, params map[string]string, sets, copies int) (tspl.Job, error) {
 	label, err := s.boundLabel(ctx, labelID, params)
 	if err != nil {
 		return tspl.Job{}, err
 	}
 
-	prn, err := s.resolvePrinter(ctx, printerID)
+	prn, err := s.resolvePrinter(ctx, printerID, target)
 	if err != nil {
 		return tspl.Job{}, err
 	}
@@ -184,9 +188,23 @@ func (s *Server) boundLabel(ctx context.Context, id string, params map[string]st
 // Defaulting matters because the common installation has exactly one printer,
 // and making every caller name it would be ceremony. Defaulting when there are
 // several would be a guess, so that is an error instead.
-func (s *Server) resolvePrinter(ctx context.Context, id string) (model.Printer, error) {
+func (s *Server) resolvePrinter(ctx context.Context, id, target string) (model.Printer, error) {
 	if id != "" {
 		return s.store.GetPrinter(ctx, id)
+	}
+
+	// A discovered device is printed to as it was found, with the printer
+	// defaults, since there is no stored configuration to read.
+	if target != "" {
+		return model.Printer{
+			ID:        "",
+			Name:      target,
+			Transport: target,
+			DPI:       model.DefaultDPI,
+			Density:   8,
+			Speed:     4,
+			Direction: 1,
+		}, nil
 	}
 
 	printers, err := s.store.ListPrinters(ctx)

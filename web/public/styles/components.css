@@ -251,24 +251,6 @@
     justify-content: center;
 }
 
-/* Sized to match the print panel below it, so the right hand edge of the
- * window is one column rather than two that nearly line up. */
-.properties-template {
-    border-left: 1px solid var(--border);
-    flex: none;
-    overflow: hidden auto;
-    padding: 8px 12px;
-    width: 285px;
-}
-
-.properties-template .field {
-    grid-template-columns: 76px minmax(0, 1fr);
-}
-
-.properties-template .input {
-    width: 100%;
-}
-
 .group {
     border-right: 1px solid var(--border);
     flex: none;
@@ -373,6 +355,33 @@
  * canvas colours rather than the theme's, and are drawn with a non-scaling
  * stroke so a guide stays one hairline wide at every magnification instead of
  * growing into the artwork. */
+/* The in-place text box.
+ *
+ * Deliberately not transparent: the browser cannot render the printer's own
+ * output, so pretending the box is part of the label would show text in the
+ * wrong face at the wrong metrics. It reads as an edit box instead, and the
+ * authoritative render reappears underneath the moment it closes.
+ */
+.canvas-editor {
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    border: 2px solid var(--canvas-select);
+    border-radius: 2px;
+    box-shadow: 0 2px 10px rgb(0 0 0 / 20%);
+    color: var(--text);
+    font-family: var(--font);
+    line-height: 1.15;
+    margin: 0;
+    overflow: hidden;
+    padding: 1px 2px;
+    position: absolute;
+    resize: none;
+    z-index: 2;
+}
+
+.canvas-editor:focus {
+    outline: none;
+}
+
 .object-outline {
     fill: none;
     stroke: var(--canvas-guide);
@@ -421,6 +430,14 @@
  * pointer while the drag is still in progress. */
 .object-row.is-drop-target {
     box-shadow: 0 2px 0 -1px var(--selection);
+}
+
+.print-detail {
+    display: grid;
+    gap: 1px;
+    padding: 6px 8px;
+    background: var(--surface-sunken);
+    border-radius: var(--radius);
 }
 
 .printer-list {

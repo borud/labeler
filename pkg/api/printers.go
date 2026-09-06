@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/borud/tspl/pkg/model"
+	"github.com/borud/tspl/pkg/printer"
 )
 
 func (s *Server) listPrinters(w http.ResponseWriter, r *http.Request) {
@@ -14,6 +15,24 @@ func (s *Server) listPrinters(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, printers)
+}
+
+// discoverPrinters lists the printers attached to this machine.
+//
+// Discovery is separate from the configured list because they answer different
+// questions: what is plugged in right now, versus what this installation is set
+// up to print on. A device can be printed to without being configured first,
+// which is what makes plugging a printer in and pressing print work.
+func (s *Server) discoverPrinters(w http.ResponseWriter, r *http.Request) {
+	devices, err := printer.Discover(r.Context())
+	if err != nil {
+		// A machine with no USB permissions, or none of the buses a build can
+		// see, is not an error the user can act on from here.
+		s.log.Debug("printer discovery failed", "err", err)
+		writeJSON(w, http.StatusOK, []printer.Device{})
+		return
+	}
+	writeJSON(w, http.StatusOK, devices)
 }
 
 func (s *Server) createPrinter(w http.ResponseWriter, r *http.Request) {
