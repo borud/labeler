@@ -46,6 +46,7 @@ suite =
         , cursors
         , reordering
         , inPlaceEditing
+        , viewRotation
         ]
 
 
@@ -675,4 +676,51 @@ inPlaceEditing =
                 in
                 Model.editingText { editor | editing = Just "deleted" }
                     |> Expect.equal Nothing
+        ]
+
+
+viewRotation : Test
+viewRotation =
+    describe "view rotation"
+        [ test "starts upright" <|
+            \_ ->
+                Expect.equal Rotate0 (editorWith [] |> .viewRotation)
+        , test "steps through the four right angles and returns" <|
+            \_ ->
+                let
+                    turn r =
+                        Types.nextRotation r
+                in
+                Rotate0
+                    |> turn
+                    |> turn
+                    |> turn
+                    |> turn
+                    |> Expect.equal Rotate0
+        , test "does not touch the document" <|
+            \_ ->
+                -- The whole point is that this is a way of looking at the
+                -- label, not a change to it. If it edited the document it
+                -- would change what prints.
+                let
+                    editor =
+                        editorWith [ textObject "t" ]
+
+                    turned =
+                        { editor | viewRotation = Rotate90 }
+                in
+                Expect.equal editor.label turned.label
+        , test "object bounds are unaffected" <|
+            \_ ->
+                -- Pointer offsets stay in the stage's own coordinate space
+                -- under a CSS transform, so hit testing needs no adjustment.
+                -- Verified in a browser: a 400x200 stage turned a quarter
+                -- reports the screen's top-left corner as local (0, 200).
+                let
+                    editor =
+                        editorWith [ textObject "t" ]
+                in
+                Expect.equal
+                    (Model.boundsOf editor.sizes (textObject "t"))
+                    (Model.boundsOf { editor | viewRotation = Rotate90 }.sizes (textObject "t"))
         ]

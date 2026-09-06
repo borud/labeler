@@ -916,6 +916,7 @@ type alias Printer =
     , dpi : Int
     , density : Int
     , speed : Int
+    , rotate180 : Bool
     }
 
 
@@ -1208,13 +1209,14 @@ decodeMedia =
 
 decodePrinter : D.Decoder Printer
 decodePrinter =
-    D.map6 Printer
+    D.map7 Printer
         (D.field "id" D.string)
         (D.field "name" D.string)
         (D.field "transport" D.string)
         (optional "dpi" D.int 203)
         (optional "density" D.int 0)
         (optional "speed" D.int 0)
+        (optional "rotate180" D.bool False)
 
 
 {-| A field that may be absent or null, with a fallback.
@@ -1453,4 +1455,5 @@ encodePrinter printer =
         , ( "dpi", E.int printer.dpi )
         , ( "density", E.int printer.density )
         , ( "speed", E.int printer.speed )
+        , ( "rotate180", E.bool printer.rotate180 )
         ]

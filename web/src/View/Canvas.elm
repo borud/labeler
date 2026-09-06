@@ -47,16 +47,73 @@ view editor =
     in
     div [ class "canvas-scroll" ]
         [ div
-            [ class "canvas-stage"
-            , style "width" (px pixelWidth)
-            , style "height" (px pixelHeight)
+            -- The rotated stage occupies a different box than it draws in, so
+            -- a wrapper of the turned size holds the space and keeps the
+            -- scroll area honest.
+            [ class "canvas-rotator"
+            , style "width" (px (viewedWidth editor pixelWidth pixelHeight))
+            , style "height" (px (viewedHeight editor pixelWidth pixelHeight))
             ]
-            [ frames editor
-            , overlay editor
-            , pointerSurface editor
-            , inlineEditor editor
+            [ div
+                [ class "canvas-stage"
+                , style "width" (px pixelWidth)
+                , style "height" (px pixelHeight)
+                , style "transform" (stageTransform editor pixelWidth pixelHeight)
+                ]
+                [ frames editor
+                , overlay editor
+                , pointerSurface editor
+                , inlineEditor editor
+                ]
             ]
         ]
+
+
+{-| The box the turned stage occupies.
+-}
+viewedWidth : Editor -> Int -> Int -> Int
+viewedWidth editor w h =
+    if Types.swapsAxes editor.viewRotation then
+        h
+
+    else
+        w
+
+
+viewedHeight : Editor -> Int -> Int -> Int
+viewedHeight editor w h =
+    if Types.swapsAxes editor.viewRotation then
+        w
+
+    else
+        h
+
+
+{-| Turn the stage about its own top-left, then push it back into place.
+
+Rotating about the centre would be simpler to write and harder to reason about,
+because the offset then depends on the aspect ratio. This way the translation is
+just the size of the side that ended up leading.
+
+-}
+stageTransform : Editor -> Int -> Int -> String
+stageTransform editor w h =
+    let
+        rotate =
+            "rotate(" ++ String.fromInt (Types.rotationToInt editor.viewRotation) ++ "deg)"
+    in
+    case editor.viewRotation of
+        Types.Rotate0 ->
+            "none"
+
+        Types.Rotate90 ->
+            "translate(" ++ px h ++ ", 0) " ++ rotate
+
+        Types.Rotate180 ->
+            "translate(" ++ px w ++ ", " ++ px h ++ ") " ++ rotate
+
+        Types.Rotate270 ->
+            "translate(0, " ++ px w ++ ") " ++ rotate
 
 
 {-| The rendered frames, oldest first.

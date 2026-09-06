@@ -19,6 +19,7 @@ import (
 	"sync"
 
 	libmodel "github.com/borud/xprinter/pkg/model"
+	"github.com/borud/xprinter/pkg/tspl"
 	"github.com/borud/xprinter/pkg/xprinter"
 
 	"github.com/borud/tspl/pkg/model"
@@ -98,6 +99,11 @@ type Job struct {
 	// unconfigured printer should do.
 	Density int
 	Speed   int
+	// Rotate180 turns the artwork on the media, which also swaps which edge of
+	// the label leaves the printer first. Which one you want depends on the
+	// printer's setup and on how the labels are read as they come off, so it
+	// is a choice rather than a correctness matter.
+	Rotate180 bool
 }
 
 // BuildJob produces the TSPL a label would be printed with, without needing a
@@ -106,32 +112,68 @@ type Job struct {
 // This is what the download offers: the exact bytes, from the same code path
 // that prints them.
 func BuildJob(profile libmodel.Profile, job Job) ([]byte, error) {
-	label, err := compose(profile, job)
+	built, err := compose(profile, job)
 	if err != nil {
 		return nil, err
 	}
-	return label.Job(job.Copies).Bytes(), nil
+	return built.Bytes(), nil
 }
 
-// compose lays the artwork onto a label with the printer's settings.
-func compose(profile libmodel.Profile, job Job) (*xprinter.Label, error) {
-	label := xprinter.NewLabel(profile, toLibraryMedia(job.Media))
+// Defaults the driver's own Label applies. Matched here so that leaving a
+// printer unconfigured behaves the same whichever path builds the job.
+const (
+	defaultDensity = 8
+	defaultSpeed   = 4
+)
 
-	// Zero means "leave the printer as it is", and the library's own default
-	// is a real value rather than zero, so only a set value is passed on.
-	if job.Density > 0 {
-		label.Density = job.Density
-	}
-	if job.Speed > 0 {
-		label.Speed = job.Speed
-	}
+// compose lays the artwork onto a label and builds the job for it.
+//
+// The job is assembled from tspl.PageSetup rather than through Label.Job,
+// which is otherwise the same thing: Label does not expose the print
+// direction, and that is the one setting here that is genuinely the user's to
+// make. Everything else, including the emission itself, is still the driver's.
+func compose(profile libmodel.Profile, job Job) (*tspl.Job, error) {
+	label := xprinter.NewLabel(profile, toLibraryMedia(job.Media))
 
 	if err := fits(label.Bounds().Size(), job.Image.Bounds().Size(), profile); err != nil {
 		return nil, err
 	}
-
 	label.DrawImage(image.Point{}, job.Image)
-	return label, nil
+
+	copies := job.Copies
+	if copies < 1 {
+		copies = 1
+	}
+
+	built := tspl.NewJob(tspl.PageSetup{
+		Media:     toLibraryMedia(job.Media),
+		Profile:   profile,
+		Direction: direction(job.Rotate180),
+		Density:   orDefault(job.Density, defaultDensity),
+		Speed:     orDefault(job.Speed, defaultSpeed),
+	})
+	built.Bitmap(0, 0, label.Bitmap(), tspl.ModeOverwrite)
+	built.Print(1, copies)
+
+	return built, nil
+}
+
+// direction maps the rotation choice onto TSPL's DIRECTION.
+//
+// Under DIRECTION 0 the origin is the label's top-left, which is where the
+// renderer draws from. DIRECTION 1 turns the image 180 degrees on the media.
+func direction(rotate180 bool) int {
+	if rotate180 {
+		return 1
+	}
+	return 0
+}
+
+func orDefault(value, fallback int) int {
+	if value > 0 {
+		return value
+	}
+	return fallback
 }
 
 // DefaultProfile is used when no printer has been chosen, so a label can still
@@ -173,12 +215,12 @@ func Print(ctx context.Context, target string, job Job, log *slog.Logger) error 
 
 	// Composed against the printer's own profile rather than an assumed one,
 	// so the head width check is the real one for this machine.
-	label, err := compose(p.Profile(), job)
+	built, err := compose(p.Profile(), job)
 	if err != nil {
 		return err
 	}
 
-	if err := p.Print(ctx, label, job.Copies); err != nil {
+	if err := p.Send(ctx, built); err != nil {
 		return fmt.Errorf("print: %w", err)
 	}
 	return nil

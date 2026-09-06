@@ -87,6 +87,7 @@ type alias Forms =
     , printerTransport : String
     , printerDensity : String
     , printerSpeed : String
+    , printerRotate180 : Bool
     }
 
 
@@ -101,6 +102,7 @@ emptyForms =
     , printerTransport = "file:///dev/usb/lp0"
     , printerDensity = "8"
     , printerSpeed = "4"
+    , printerRotate180 = False
     }
 
 
@@ -116,6 +118,11 @@ type alias Editor =
     , drag : Maybe Drag
     , hover : Hover
     , scale : Int
+    -- viewRotation turns the canvas on screen only. A long label is wide and
+    -- short, and looking at it upright uses the screen far better than looking
+    -- at it the way it comes out of the printer. Nothing about the document or
+    -- the print changes.
+    , viewRotation : Types.Rotation
     , saving : Bool
     , dirty : Bool
     , previewParams : Dict String String
@@ -174,6 +181,7 @@ newEditor label =
     , drag = Nothing
     , hover = HoverNothing
     , scale = 2
+    , viewRotation = Types.Rotate0
     , saving = False
     , dirty = False
     , previewParams = defaultParams label

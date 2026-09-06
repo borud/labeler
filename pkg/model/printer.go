@@ -18,7 +18,11 @@ type Printer struct {
 	// Density is the TSPL heat setting, 0-15. Higher is darker.
 	Density int `db:"density" json:"density"`
 	// Speed is the TSPL print speed in inches per second.
-	Speed     int      `db:"speed"      json:"speed"`
+	Speed int `db:"speed" json:"speed"`
+	// Rotate180 turns the artwork on the media, which also swaps which edge of
+	// the label leaves the printer first. Which one is wanted depends on how
+	// the printer is set up and on how labels are read coming off it.
+	Rotate180 bool     `db:"rotate_180" json:"rotate180"`
 	CreatedAt UnixTime `db:"created_at" json:"createdAt"`
 	UpdatedAt UnixTime `db:"updated_at" json:"updatedAt"`
 }

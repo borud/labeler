@@ -55,7 +55,10 @@ toolbar editor =
             , dangerButton Icons.delete "Delete" DeleteSelected (editor.selected == Nothing)
             ]
         , div [ class "toolbar-sep" ] []
-        , div [ class "toolbar-group" ] [ zoom editor ]
+        , div [ class "toolbar-group" ]
+            [ zoom editor
+            , viewRotationButton editor
+            ]
         , div [ class "toolbar-spacer" ] []
         , saveButton editor
         ]
@@ -154,6 +157,37 @@ addButton ( name, glyph, props ) =
     button
         [ class "tool", onClick (AddObject props), title ("Add " ++ name) ]
         [ glyph, span [ class "tool-label" ] [ text name ] ]
+
+
+{-| Turn the canvas on screen without touching the label.
+
+A long label is wide and short, and looking at it upright uses the screen far
+better than looking at it the way it comes out of the printer. Nothing about the
+document or the print changes, which is why this sits beside the zoom rather
+than among the object controls.
+
+-}
+viewRotationButton : Editor -> Html Msg
+viewRotationButton editor =
+    button
+        [ classList
+            [ ( "tool", True )
+            , ( "is-active", editor.viewRotation /= Types.Rotate0 )
+            ]
+        , onClick RotateView
+        , title "Turn the view. The label and the print are unchanged."
+        ]
+        [ Icons.rotateView
+        , span [ class "tool-label" ]
+            [ text
+                (if editor.viewRotation == Types.Rotate0 then
+                    "View"
+
+                 else
+                    String.fromInt (Types.rotationToInt editor.viewRotation) ++ "°"
+                )
+            ]
+        ]
 
 
 zoom : Editor -> Html Msg

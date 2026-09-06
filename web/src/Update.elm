@@ -40,6 +40,7 @@ type Msg
     | RaiseSelected
     | LowerSelected
     | SetScale Int
+    | RotateView
     | SetLabelName String
     | UpdateSelected (Object -> Object)
       -- pointer
@@ -237,6 +238,13 @@ update msg model =
 
         SetScale scale ->
             requestRender (Model.mapEditor (\e -> { e | scale = scale }) model)
+
+        RotateView ->
+            -- A view change only: no render is needed, because the pixels are
+            -- the same ones turned on screen.
+            ( Model.mapEditor (\e -> { e | viewRotation = Types.nextRotation e.viewRotation }) model
+            , Cmd.none
+            )
 
         SetLabelName name ->
             touched ( Model.mapEditor (\e -> { e | label = withName name e.label }) model, Cmd.none )
@@ -875,6 +883,7 @@ printerFromForm forms =
             , dpi = 203
             , density = Maybe.withDefault 8 (String.toInt forms.printerDensity)
             , speed = Maybe.withDefault 4 (String.toInt forms.printerSpeed)
+            , rotate180 = forms.printerRotate180
             }
 
 

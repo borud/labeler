@@ -6,7 +6,7 @@ module View.Pages.Settings exposing (view)
 import Api exposing (RemoteData(..))
 import Html exposing (Html, a, button, div, form, h1, h2, input, label, li, option, p, select, span, table, tbody, td, text, th, thead, tr, ul)
 import Html.Attributes as Attr exposing (class, href, placeholder, type_, value)
-import Html.Events exposing (onClick, onInput, onSubmit)
+import Html.Events exposing (onCheck, onClick, onInput, onSubmit)
 import Model exposing (Forms, Model)
 import Types exposing (Media, MediaKind(..), Printer)
 import Update exposing (Msg(..))
@@ -180,6 +180,7 @@ printerTable printers =
                     , th [] [ text "Transport" ]
                     , th [] [ text "Heat" ]
                     , th [] [ text "Speed" ]
+                    , th [] [ text "Rotated" ]
                     , th [] []
                     ]
                 ]
@@ -194,6 +195,15 @@ printerRow printer =
         , td [] [ span [ class "mono" ] [ text printer.transport ] ]
         , td [ class "numeric" ] [ text (String.fromInt printer.density) ]
         , td [ class "numeric" ] [ text (String.fromInt printer.speed) ]
+        , td []
+            [ text
+                (if printer.rotate180 then
+                    "180°"
+
+                 else
+                    "—"
+                )
+            ]
         , td [ class "row-actions" ]
             [ button [ class "button button-danger", onClick (RemovePrinter printer.id) ] [ text "Remove" ] ]
         ]
@@ -238,9 +248,22 @@ printerForm forms =
                     ]
                     []
                 ]
+            , field "Orientation"
+                [ label [ class "checkbox" ]
+                    [ input
+                        [ type_ "checkbox"
+                        , Attr.checked forms.printerRotate180
+                        , onCheck (\v -> SetForm (\f -> { f | printerRotate180 = v }))
+                        ]
+                        []
+                    , span [] [ text "Rotate 180°" ]
+                    ]
+                ]
             , button [ class "button button-primary", type_ "submit" ] [ text "Add printer" ]
             ]
         , transportHelp
+        , p [ class "hint" ]
+            [ text "Rotate 180° swaps which edge of the label leaves the printer first. Neither is more correct; it depends on how the printer is set up." ]
         ]
 
 

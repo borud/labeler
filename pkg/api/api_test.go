@@ -832,3 +832,61 @@ func TestPrintingToADiscoveredDeviceUsesItsID(t *testing.T) {
 		t.Error("the job did not reach the discovered device")
 	}
 }
+
+func TestPrintRotationReachesTheJob(t *testing.T) {
+	// DIRECTION 1 turns the artwork on the media and swaps which edge leaves
+	// the printer first. Neither is more correct; it depends on the setup.
+	srv, db := newServer(t)
+	seedMedia(t, db)
+	seedLabel(t, db, textObject("t", "rotate"))
+
+	upright := model.Printer{
+		ID: "up", Name: "upright", Transport: "null://", DPI: model.DefaultDPI,
+	}
+	turned := model.Printer{
+		ID: "down", Name: "turned", Transport: "null://", DPI: model.DefaultDPI, Rotate180: true,
+	}
+	for _, p := range []model.Printer{upright, turned} {
+		if _, err := db.CreatePrinter(t.Context(), p); err != nil {
+			t.Fatalf("seed printer: %v", err)
+		}
+	}
+
+	job := func(id string) []byte {
+		resp := do(t, http.MethodGet, srv.URL+"/api/labels/l1/tspl?printer="+id, nil)
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d; body: %s", resp.StatusCode, body)
+		}
+		return body
+	}
+
+	if !bytes.Contains(job("up"), []byte("DIRECTION 0,")) {
+		t.Error("an unrotated printer did not emit DIRECTION 0")
+	}
+	if !bytes.Contains(job("down"), []byte("DIRECTION 1,")) {
+		t.Error("a rotated printer did not emit DIRECTION 1")
+	}
+}
+
+func TestRotationSurvivesTheStore(t *testing.T) {
+	srv, _ := newServer(t)
+
+	var created model.Printer
+	decodeBody(t, do(t, http.MethodPost, srv.URL+"/api/printers", model.Printer{
+		Name: "turned", Transport: "null://", Rotate180: true,
+	}), http.StatusCreated, &created)
+
+	if !created.Rotate180 {
+		t.Fatal("rotation was lost on create")
+	}
+
+	var fetched model.Printer
+	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/printers/"+created.ID, nil), http.StatusOK, &fetched)
+	if !fetched.Rotate180 {
+		t.Error("rotation was lost in the store")
+	}
+}

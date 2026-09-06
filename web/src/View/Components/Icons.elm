@@ -9,6 +9,7 @@ module View.Components.Icons exposing
     , qr
     , raise
     , rotate
+    , rotateView
     , save
     , text
     )
@@ -131,6 +132,17 @@ rotate =
     icon
         [ Svg.path [ A.d "M20 12a8 8 0 1 1-2.6-5.9" ] []
         , Svg.path [ A.d "M20 4v4.5h-4.5" ] []
+        ]
+
+
+{-| A page turning: the view rotation, distinct from rotating an object.
+-}
+rotateView : Svg msg
+rotateView =
+    icon
+        [ Svg.rect [ A.x "4", A.y "7", A.width "9", A.height "13", A.rx "1" ] []
+        , Svg.path [ A.d "M14 5h4a2 2 0 0 1 2 2v4" ] []
+        , Svg.path [ A.d "M20 8.5 17.5 11 20 13.5" ] []
         ]
 
 

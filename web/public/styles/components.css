@@ -167,6 +167,23 @@
     filter: brightness(1.1);
 }
 
+.tool.is-active {
+    background: var(--surface-sunken);
+    border-color: var(--selection);
+}
+
+.canvas-rotator {
+    flex: none;
+    position: relative;
+}
+
+/* The stage is turned about its own top-left and pushed back into place, so
+ * the wrapper above holds the space the turned box actually occupies. */
+.canvas-rotator > .canvas-stage {
+    position: absolute;
+    transform-origin: 0 0;
+}
+
 .tool.is-dirty .tool-label {
     font-weight: 700;
 }

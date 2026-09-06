@@ -161,11 +161,12 @@ func (s *Server) buildJob(ctx context.Context, labelID, printerID, target string
 
 	return printJob{
 		Job: printer.Job{
-			Media:   media,
-			Image:   result.Bitmap.Gray(),
-			Copies:  copies,
-			Density: settings.Density,
-			Speed:   settings.Speed,
+			Media:     media,
+			Image:     result.Bitmap.Gray(),
+			Copies:    copies,
+			Density:   settings.Density,
+			Speed:     settings.Speed,
+			Rotate180: settings.Rotate180,
 		},
 		Target:  destination,
 		Profile: profile,
