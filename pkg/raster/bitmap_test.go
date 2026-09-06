@@ -7,6 +7,7 @@ import (
 	imagepng "image/png"
 	"testing"
 
+	"github.com/borud/labeler/pkg/model"
 	"github.com/borud/labeler/pkg/raster"
 )
 
@@ -347,5 +348,87 @@ func TestPNGOfNonByteAlignedWidth(t *testing.T) {
 	}
 	if got := img.Bounds().Dx(); got != 5 {
 		t.Errorf("width = %d, want 5 (padding bits leaked)", got)
+	}
+}
+
+// InkBounds is what alignment works on, so it has to be exact: a dot out puts
+// every snapped object a dot out with it.
+func TestInkBounds(t *testing.T) {
+	tests := []struct {
+		name       string
+		draw       func(*raster.Bitmap)
+		x, y, w, h int
+	}{
+		{
+			name: "an empty bitmap has no opinion",
+			draw: func(*raster.Bitmap) {},
+		},
+		{
+			name: "a single dot is one by one",
+			draw: func(b *raster.Bitmap) { b.Set(5, 7, true) },
+			x:    5, y: 7, w: 1, h: 1,
+		},
+		{
+			name: "a rectangle is itself",
+			draw: func(b *raster.Bitmap) { b.FillRect(3, 4, 10, 6, true) },
+			x:    3, y: 4, w: 10, h: 6,
+		},
+		{
+			// The scan reads a byte at a time, so ink either side of a byte
+			// boundary is the case that catches an off-by-one in the bit
+			// arithmetic.
+			name: "ink either side of a byte boundary",
+			draw: func(b *raster.Bitmap) {
+				b.Set(7, 0, true)
+				b.Set(8, 0, true)
+			},
+			x: 7, y: 0, w: 2, h: 1,
+		},
+		{
+			name: "two marks far apart span both",
+			draw: func(b *raster.Bitmap) {
+				b.Set(1, 1, true)
+				b.Set(30, 20, true)
+			},
+			x: 1, y: 1, w: 30, h: 20,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, err := raster.New(40, 24)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			tt.draw(b)
+
+			x, y, w, h := b.InkBounds()
+			if x != tt.x || y != tt.y || w != tt.w || h != tt.h {
+				t.Errorf("InkBounds() = %d,%d %dx%d, want %d,%d %dx%d",
+					x, y, w, h, tt.x, tt.y, tt.w, tt.h)
+			}
+		})
+	}
+}
+
+// The whole point: a barcode's box starts with a quiet zone, so the box and the
+// bars are in different places and only one of them is worth aligning.
+func TestBarcodeInkStartsInsideItsBox(t *testing.T) {
+	code, err := raster.DrawBarcode(model.BarcodeProps{
+		Symbology: model.Code128, Data: "1234", ModuleDots: 2, Font: "sans", SizePt: 8,
+	}, 40, model.DefaultDPI, mustFontSet(t))
+	if err != nil {
+		t.Fatalf("DrawBarcode: %v", err)
+	}
+
+	inkX, _, inkW, _ := code.InkBounds()
+	if inkX == 0 {
+		t.Error("ink starts at the box edge; the quiet zone has gone missing")
+	}
+	if inkX+inkW > code.Width {
+		t.Errorf("ink runs past the box: starts at %d, %d wide, box is %d", inkX, inkW, code.Width)
+	}
+	if code.Width-(inkX+inkW) != inkX {
+		t.Errorf("quiet zones differ: %d before, %d after", inkX, code.Width-(inkX+inkW))
 	}
 }

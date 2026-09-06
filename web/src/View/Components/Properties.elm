@@ -110,21 +110,45 @@ geometry editor object =
     segment "Position & size · mm"
         (micro "X" [ mmInput dpi object.x (\n o -> { o | x = n }) ]
             :: micro "Y" [ mmInput dpi object.y (\n o -> { o | y = n }) ]
-            :: (if Model.isContentSized object then
-                    -- Width and height are outputs here: the symbol decides
-                    -- them from its data and module size. Showing editable
-                    -- boxes would offer control that does not exist.
-                    [ micro "W" [ readOnly (millimetres dpi bounds.w) ]
-                    , micro "H" [ readOnly (millimetres dpi bounds.h) ]
-                    ]
-
-                else
-                    [ micro "W" [ mmInput dpi object.w (\n o -> { o | w = max 1 n }) ]
-                    , micro "H" [ mmInput dpi object.h (\n o -> { o | h = max 1 n }) ]
-                    ]
-               )
+            :: boxFields dpi bounds object
             ++ [ micro "°" [ rotationSelect object ] ]
         )
+
+
+{-| The box, which is not always the same thing as the size.
+
+A barcode and a QR code decide their own extent: the module count comes from the
+data and the module size from the design. The box around them is still the
+designer's, and setting it larger is how a code gets a margin of its own inside
+a crowded label. So the fields are editable and the renderer clamps upward — a
+box smaller than the symbol is a request that cannot be granted rather than an
+error — and the value shown is what was actually used, which is why it may not
+be what was typed.
+
+A barcode's height is the exception. The bars are drawn to it, so it behaves
+like any other box dimension.
+
+-}
+boxFields : Int -> Model.Bounds -> Object -> List (Html Msg)
+boxFields dpi bounds object =
+    let
+        width =
+            micro "W" [ mmInput dpi (max object.w bounds.w) (\n o -> { o | w = max 1 n }) ]
+
+        height =
+            micro "H" [ mmInput dpi (max object.h bounds.h) (\n o -> { o | h = max 1 n }) ]
+    in
+    case object.props of
+        Qr _ ->
+            [ width, height ]
+
+        Barcode _ ->
+            [ width, micro "H" [ mmInput dpi object.h (\n o -> { o | h = max 1 n }) ] ]
+
+        _ ->
+            [ micro "W" [ mmInput dpi object.w (\n o -> { o | w = max 1 n }) ]
+            , micro "H" [ mmInput dpi object.h (\n o -> { o | h = max 1 n }) ]
+            ]
 
 
 {-| Rotation is a choice, not a number.
@@ -262,10 +286,10 @@ propsFields model editor object =
             imageFields data
 
         Barcode data ->
-            barcodeFields model data
+            barcodeFields model editor object data
 
         Qr data ->
-            qrFields data
+            qrFields editor object data
 
 
 textFields : Model -> Editor -> Object -> TextData -> List (Html Msg)
@@ -275,7 +299,7 @@ textFields model editor object data =
             UpdateSelected (mapText f)
     in
     [ group "Content"
-        [ field "Text — also takes {{fields}}"
+        [ slotField "Text"
             [ textarea
                 [ class "input input-multiline"
                 , value data.content
@@ -347,6 +371,41 @@ shrinkNotice editor object data =
 
             else
                 text ""
+
+        Nothing ->
+            text ""
+
+
+{-| What the module size actually came out as.
+
+The box is a budget: a code that will not fit inside it is drawn with smaller
+modules until it does. Without saying so, a designer who set a box and then
+lengthened the data would see the symbol quietly get denser and read it as a
+rendering fault rather than as the box doing its job. At one dot per module
+there is nothing left to give and the symbol overflows the box instead, which is
+worth saying louder.
+
+-}
+moduleNotice : Editor -> Object -> Int -> Html Msg
+moduleNotice editor object requested =
+    case Dict.get object.id editor.sizes of
+        Just size ->
+            if size.moduleDots <= 0 || size.moduleDots >= requested then
+                text ""
+
+            else if size.contentW > object.w && object.w > 0 then
+                span
+                    [ class "shrink-notice"
+                    , title "Even at one dot per module the symbol is wider than the box. Give it more room, or shorten the data."
+                    ]
+                    [ text "→ too wide for the box" ]
+
+            else
+                span
+                    [ class "shrink-notice"
+                    , title "The symbol was shrunk to fit the box. Give it more room to print at the size you asked for."
+                    ]
+                    [ text ("→ prints at " ++ String.fromInt size.moduleDots) ]
 
         Nothing ->
             text ""
@@ -495,14 +554,14 @@ ditherFrom name =
             Types.DitherFloydSteinberg
 
 
-barcodeFields : Model -> BarcodeData -> List (Html Msg)
-barcodeFields model data =
+barcodeFields : Model -> Editor -> Object -> BarcodeData -> List (Html Msg)
+barcodeFields model editor object data =
     let
         set f =
             UpdateSelected (mapBarcode f)
     in
     [ group "Encoded data"
-        [ field "Value — also takes {{fields}}"
+        [ slotField "Value"
             [ input [ class "input", value data.data, onInput (\v -> set (\d -> { d | data = v })) ] [] ]
         , field "Symbology"
             [ select [ class "select", onInput (\v -> set (\d -> { d | symbology = symbologyFrom v })) ]
@@ -511,6 +570,7 @@ barcodeFields model data =
         , field "Module"
             [ intInput data.moduleDots (\n -> set (\d -> { d | moduleDots = clamp 1 10 n }))
             , span [ class "unit" ] [ text "dots" ]
+            , moduleNotice editor object data.moduleDots
             ]
         ]
     , group "Caption"
@@ -533,8 +593,8 @@ barcodeFields model data =
 -- QR
 
 
-qrFields : QrData -> List (Html Msg)
-qrFields data =
+qrFields : Editor -> Object -> QrData -> List (Html Msg)
+qrFields editor object data =
     let
         set f =
             UpdateSelected (mapQr f)
@@ -556,6 +616,7 @@ qrFields data =
         , field "Module"
             [ intInput data.moduleDots (\n -> set (\d -> { d | moduleDots = clamp 1 10 n }))
             , span [ class "unit" ] [ text "dots" ]
+            , moduleNotice editor object data.moduleDots
             ]
         ]
     , group (Types.qrKindLabel data.content) (contentFields data.content (\f -> set (\d -> { d | content = f d.content })))
@@ -572,12 +633,12 @@ contentFields : QRContent -> ((QRContent -> QRContent) -> Msg) -> List (Html Msg
 contentFields content set =
     case content of
         PlainText value ->
-            [ field "Text"
+            [ slotField "Text"
                 [ textarea [ class "input input-multiline", Attr.value value, onInput (\v -> set (always (PlainText v))) ] [] ]
             ]
 
         WebAddress value ->
-            [ field "Address"
+            [ slotField "Address"
                 [ input
                     [ class "input"
                     , Attr.value value
@@ -590,7 +651,7 @@ contentFields content set =
             ]
 
         PhoneNumber value ->
-            [ field "Number"
+            [ slotField "Number"
                 [ input [ class "input", Attr.value value, Attr.placeholder "+47 12 34 56 78", onInput (\v -> set (always (PhoneNumber v))) ] [] ]
             ]
 
@@ -599,9 +660,9 @@ contentFields content set =
                 edit f v =
                     set (always (EmailMessage (f fields v)))
             in
-            [ field "To" [ input [ class "input", Attr.value fields.to, onInput (edit (\r v -> { r | to = v })) ] [] ]
-            , field "Subject" [ input [ class "input", Attr.value fields.subject, onInput (edit (\r v -> { r | subject = v })) ] [] ]
-            , field "Body" [ textarea [ class "input input-multiline", Attr.value fields.body, onInput (edit (\r v -> { r | body = v })) ] [] ]
+            [ slotField "To" [ input [ class "input", Attr.value fields.to, onInput (edit (\r v -> { r | to = v })) ] [] ]
+            , slotField "Subject" [ input [ class "input", Attr.value fields.subject, onInput (edit (\r v -> { r | subject = v })) ] [] ]
+            , slotField "Body" [ textarea [ class "input input-multiline", Attr.value fields.body, onInput (edit (\r v -> { r | body = v })) ] [] ]
             ]
 
         TextMessage fields ->
@@ -618,8 +679,8 @@ contentFields content set =
                 edit f v =
                     set (always (WiFiNetwork (f fields v)))
             in
-            [ field "Network" [ input [ class "input", Attr.value fields.ssid, Attr.placeholder "SSID", onInput (edit (\r v -> { r | ssid = v })) ] [] ]
-            , field "Password" [ input [ class "input", Attr.value fields.password, onInput (edit (\r v -> { r | password = v })) ] [] ]
+            [ slotField "Network" [ input [ class "input", Attr.value fields.ssid, Attr.placeholder "SSID", onInput (edit (\r v -> { r | ssid = v })) ] [] ]
+            , slotField "Password" [ input [ class "input", Attr.value fields.password, onInput (edit (\r v -> { r | password = v })) ] [] ]
             , field "Security"
                 [ select [ class "select", onInput (edit (\r v -> { r | security = v })) ]
                     (List.map
@@ -636,8 +697,8 @@ contentFields content set =
                 edit f v =
                     set (always (Location (f fields v)))
             in
-            [ field "Latitude" [ input [ class "input", Attr.value fields.latitude, Attr.placeholder "63.4305", onInput (edit (\r v -> { r | latitude = v })) ] [] ]
-            , field "Longitude" [ input [ class "input", Attr.value fields.longitude, Attr.placeholder "10.3951", onInput (edit (\r v -> { r | longitude = v })) ] [] ]
+            [ slotField "Latitude" [ input [ class "input", Attr.value fields.latitude, Attr.placeholder "63.4305", onInput (edit (\r v -> { r | latitude = v })) ] [] ]
+            , slotField "Longitude" [ input [ class "input", Attr.value fields.longitude, Attr.placeholder "10.3951", onInput (edit (\r v -> { r | longitude = v })) ] [] ]
             ]
 
         ContactCard fields ->
@@ -645,12 +706,12 @@ contentFields content set =
                 edit f v =
                     set (always (ContactCard (f fields v)))
             in
-            [ field "Name" [ input [ class "input", Attr.value fields.name, onInput (edit (\r v -> { r | name = v })) ] [] ]
-            , field "Organisation" [ input [ class "input", Attr.value fields.organisation, onInput (edit (\r v -> { r | organisation = v })) ] [] ]
-            , field "Title" [ input [ class "input", Attr.value fields.title, onInput (edit (\r v -> { r | title = v })) ] [] ]
-            , field "Phone" [ input [ class "input", Attr.value fields.phone, onInput (edit (\r v -> { r | phone = v })) ] [] ]
-            , field "Email" [ input [ class "input", Attr.value fields.email, onInput (edit (\r v -> { r | email = v })) ] [] ]
-            , field "Web" [ input [ class "input", Attr.value fields.url, onInput (edit (\r v -> { r | url = v })) ] [] ]
+            [ slotField "Name" [ input [ class "input", Attr.value fields.name, onInput (edit (\r v -> { r | name = v })) ] [] ]
+            , slotField "Organisation" [ input [ class "input", Attr.value fields.organisation, onInput (edit (\r v -> { r | organisation = v })) ] [] ]
+            , slotField "Title" [ input [ class "input", Attr.value fields.title, onInput (edit (\r v -> { r | title = v })) ] [] ]
+            , slotField "Phone" [ input [ class "input", Attr.value fields.phone, onInput (edit (\r v -> { r | phone = v })) ] [] ]
+            , slotField "Email" [ input [ class "input", Attr.value fields.email, onInput (edit (\r v -> { r | email = v })) ] [] ]
+            , slotField "Web" [ input [ class "input", Attr.value fields.url, onInput (edit (\r v -> { r | url = v })) ] [] ]
             ]
 
 
@@ -802,6 +863,31 @@ micro name controls =
 field : String -> List (Html Msg) -> Html Msg
 field =
     micro
+
+
+{-| A field whose value can carry {{slots}}.
+
+Every one of these is marked the same way, because which of them accept a
+variable is not guessable and there is no reason for it to differ between a
+text object, a barcode and the seven things a QR code can hold. They all do.
+
+The mark is the syntax itself. A word like "variable" would need explaining;
+{{}} is the thing you type.
+
+-}
+slotField : String -> List (Html Msg) -> Html Msg
+slotField name controls =
+    div [ class "micro" ]
+        [ label [ class "micro-label" ]
+            [ text name
+            , span
+                [ class "slot-mark"
+                , title "Write {{name}} anywhere in this field and it becomes a field filled in at print time."
+                ]
+                [ text "{{}}" ]
+            ]
+        , div [ class "micro-control" ] controls
+        ]
 
 
 {-| A type size in points, in half-point steps.

@@ -1058,11 +1058,14 @@ snapping editor alt object =
     if editor.snap && not alt then
         let
             snapped =
-                Model.snapObject editor.gridMm editor.label.dpi object
+                Model.snapObject editor.gridMm
+                    editor.label.dpi
+                    (Model.inkBoundsOf editor.sizes object)
+                    object
         in
         Model.snapToGuides editor.label.widthDots
             editor.label.heightDots
-            (Model.boundsOf editor.sizes snapped)
+            (Model.inkBoundsOf editor.sizes snapped)
             snapped
 
     else
@@ -1205,9 +1208,10 @@ duplicate object editor =
 
 {-| Put the selected object against an edge or centre line of the label.
 
-The object's rendered size is used rather than its declared one, because a
-barcode's box and the bars it draws are not the same rectangle and aligning the
-box would leave the bars visibly off.
+Against its marks, not its box. A barcode aligned by its box sits a quiet zone
+away from the edge it was aligned to, and next to a QR code aligned the same way
+it sits a different distance away, because the two quiet zones are not the same
+width.
 
 -}
 alignSelected : Align -> Editor -> Editor
@@ -1219,7 +1223,7 @@ alignSelected edge editor =
         place object =
             let
                 b =
-                    Model.boundsOf editor.sizes object
+                    Model.inkBoundsOf editor.sizes object
             in
             case edge of
                 AlignStart ->

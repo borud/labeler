@@ -319,7 +319,27 @@ type alias Preview =
 
 
 type alias Size =
-    { w : Int, h : Int }
+    { w : Int
+    , h : Int
+
+    -- Where the marks are inside the box, relative to its own top-left corner.
+    -- A barcode's box opens with a quiet zone and a text box with the leading
+    -- above its ascenders, so aligning boxes aligns nothing anyone can see.
+    , inkX : Int
+    , inkY : Int
+    , inkW : Int
+    , inkH : Int
+
+    -- The symbol's own extent, before any box was put around it. A barcode's
+    -- module count is recovered by dividing by the module size, which only
+    -- works on the symbol rather than on a frame that happens to be wider.
+    , contentW : Int
+    , contentH : Int
+
+    -- The module size a code was actually drawn at, which is smaller than the
+    -- one asked for when it had to shrink to stay inside its box.
+    , moduleDots : Int
+    }
 
 
 {-| What the renderer settled on for a text object.
@@ -372,7 +392,23 @@ decodePreview =
 
 decodeSize : D.Decoder Size
 decodeSize =
-    D.map2 Size (D.field "w" D.int) (D.field "h" D.int)
+    D.map2 (\toSize moduleDots -> toSize moduleDots)
+        (D.map8 Size
+            (D.field "w" D.int)
+            (D.field "h" D.int)
+            (optionalInt "inkX")
+            (optionalInt "inkY")
+            (optionalInt "inkW")
+            (optionalInt "inkH")
+            (optionalInt "contentW")
+            (optionalInt "contentH")
+        )
+        (optionalInt "moduleDots")
+
+
+optionalInt : String -> D.Decoder Int
+optionalInt field =
+    D.oneOf [ D.field field D.int, D.succeed 0 ]
 
 
 decodeTextMetrics : D.Decoder TextMetrics

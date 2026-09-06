@@ -16,6 +16,8 @@ module Model exposing
     , applyDrag
     , beginDrag
     , boundsOf
+    , contentBoundsOf
+    , inkBoundsOf
     , guidesAlong
     , noGuides
     , cursorFor
@@ -269,7 +271,7 @@ was really drawn is to be told.
 
 -}
 type alias Size =
-    { w : Int, h : Int }
+    Api.Size
 
 
 type alias Bounds =
@@ -587,7 +589,16 @@ type alias Drag =
     , startX : Int
     , startY : Int
     , origin : Object
+
+    -- The box as drawn when the drag started, which is what the handles were
+    -- placed against.
     , originBounds : Bounds
+
+    -- The symbol's own extent when the drag started. Only differs from the box
+    -- for a barcode or QR code with a frame around it, and that is exactly the
+    -- case where dividing the box by the module size would give a module count
+    -- the data never had.
+    , originContent : Bounds
     }
 
 
@@ -599,6 +610,7 @@ beginDrag sizes object mode x y =
     , startY = y
     , origin = object
     , originBounds = boundsOf sizes object
+    , originContent = contentBoundsOf sizes object
     }
 
 
@@ -702,10 +714,71 @@ applyDrag drag x y =
                     resizeBounds drag.originBounds handle dx dy
             in
             if isContentSized origin then
-                resizeContent origin drag.originBounds target
+                resizeContent origin drag.originContent target
 
             else
                 resizeBox origin target
+
+
+{-| The symbol's own extent, ignoring any box put around it.
+
+Only a barcode and a QR code have one that differs from their box. Recovering a
+barcode's module count means dividing a width by the module size, and that only
+holds for the symbol: a frame wider than the bars would give a count that was
+never in the data.
+
+-}
+contentBoundsOf : Dict String Size -> Object -> Bounds
+contentBoundsOf sizes object =
+    let
+        box =
+            boundsOf sizes object
+    in
+    case Dict.get object.id sizes of
+        Just size ->
+            if size.contentW <= 0 || size.contentH <= 0 then
+                box
+
+            else
+                { box | w = size.contentW, h = size.contentH }
+
+        Nothing ->
+            box
+
+
+{-| Where an object's marks actually are, in label coordinates.
+
+Everything that lines things up works on this rather than on the box. A barcode
+whose box starts on a grid column has its first bar twenty dots further in,
+because the specification requires a quiet zone there; a QR code's is four
+modules; a line of text sits below the leading above its ascenders. Snapping
+boxes to a grid therefore leaves the visible marks scattered, which is exactly
+what it looks like.
+
+An object that has not been rendered yet, or one that drew nothing at all, has
+no ink to speak of and falls back to its box.
+
+-}
+inkBoundsOf : Dict String Size -> Object -> Bounds
+inkBoundsOf sizes object =
+    let
+        box =
+            boundsOf sizes object
+    in
+    case Dict.get object.id sizes of
+        Just size ->
+            if size.inkW <= 0 || size.inkH <= 0 then
+                box
+
+            else
+                { x = object.x + size.inkX
+                , y = object.y + size.inkY
+                , w = size.inkW
+                , h = size.inkH
+                }
+
+        Nothing ->
+            box
 
 
 {-| The label's own lines: its middle, and its thirds, on each axis.
@@ -751,13 +824,13 @@ This runs after the grid snap and overrides it, because landing on the middle is
 a stronger intention than landing on a grid line; a grid step that happens not
 to divide the label would otherwise make the centre unreachable.
 
-The object is moved by the difference rather than assigned a position, so a
-barcode whose drawn box is not its declared box still ends up centred on what
-you can see.
+The object is moved by the difference rather than assigned a position, and the
+rectangle it works on is the ink rather than the box, so a barcode ends up
+centred on its bars rather than on its bars plus a quiet zone.
 
 -}
 snapToGuides : Int -> Int -> Bounds -> Object -> ( Object, Guides )
-snapToGuides labelWidth labelHeight bounds object =
+snapToGuides labelWidth labelHeight ink object =
     let
         nearest extent centre =
             guidesAlong extent
@@ -766,10 +839,10 @@ snapToGuides labelWidth labelHeight bounds object =
                 |> List.head
 
         centreX =
-            bounds.x + bounds.w // 2
+            ink.x + ink.w // 2
 
         centreY =
-            bounds.y + bounds.h // 2
+            ink.y + ink.h // 2
 
         vertical =
             nearest labelWidth centreX
@@ -797,20 +870,33 @@ once per call and never below one dot — a grid finer than the print resolution
 would only pretend to place things it cannot.
 
 -}
-snapObject : Float -> Int -> Object -> Object
-snapObject gridMm dpi object =
+snapObject : Float -> Int -> Bounds -> Object -> Object
+snapObject gridMm dpi ink object =
     let
         step =
             max 1 (round (gridMm * toFloat dpi / 25.4))
 
         to n =
             (n + step // 2) // step * step
+
+        -- The grid is where the marks go, so the object moves by whatever it
+        -- takes to put its ink there rather than its box.
+        shiftX =
+            to ink.x - ink.x
+
+        shiftY =
+            to ink.y - ink.y
     in
     if isContentSized object then
-        { object | x = to object.x, y = to object.y }
+        { object | x = object.x + shiftX, y = object.y + shiftY }
 
     else
-        { object | x = to object.x, y = to object.y, w = max minSize (to object.w), h = max minSize (to object.h) }
+        { object
+            | x = object.x + shiftX
+            , y = object.y + shiftY
+            , w = max minSize (to object.w)
+            , h = max minSize (to object.h)
+        }
 
 
 {-| Move an object by whole grid steps.

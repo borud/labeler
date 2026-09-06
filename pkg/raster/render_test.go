@@ -306,3 +306,83 @@ func testPNG(t *testing.T, w, h int) []byte {
 	}
 	return buf.Bytes()
 }
+
+// A barcode's own size comes from its data, but the box around it is the
+// designer's to choose. It is honoured when it is larger and clamped up when it
+// is smaller, and either way what was used is reported back.
+func TestABarcodeBoxCanBeLargerThanTheSymbol(t *testing.T) {
+	code := model.Object{
+		ID: "c", Kind: model.KindBarcode, X: 0, Y: 0, W: 10, H: 40,
+		Barcode: &model.BarcodeProps{
+			Symbology: model.Code128, Data: "1234", ModuleDots: 2, Font: "sans", SizePt: 8,
+		},
+	}
+
+	natural := renderOne(t, code)
+
+	framed := code
+	framed.W = natural.W + 60
+	bigger := renderOne(t, framed)
+
+	if bigger.W != natural.W+60 {
+		t.Errorf("width = %d, want the %d that was asked for", bigger.W, natural.W+60)
+	}
+
+	// The bars are unchanged and centred in the new box: same ink, moved by
+	// half the difference.
+	if bigger.InkW != natural.InkW {
+		t.Errorf("the symbol changed width: %d, was %d", bigger.InkW, natural.InkW)
+	}
+	if bigger.InkX != natural.InkX+30 {
+		t.Errorf("ink starts at %d, want it centred at %d", bigger.InkX, natural.InkX+30)
+	}
+}
+
+// A barcode's height is the box's to set: the bars are drawn to it. Only the
+// width comes from the data.
+func TestABarcodeIsDrawnToItsBoxHeight(t *testing.T) {
+	code := model.Object{
+		ID: "c", Kind: model.KindBarcode, X: 0, Y: 0, W: 10, H: 40,
+		Barcode: &model.BarcodeProps{
+			Symbology: model.Code128, Data: "1234", ModuleDots: 2, Font: "sans", SizePt: 8,
+		},
+	}
+
+	taller := code
+	taller.H = 90
+
+	if got := renderOne(t, taller); got.H != 90 {
+		t.Errorf("height = %d, want the box's 90", got.H)
+	}
+}
+
+// A box too small for the symbol is a request that cannot be granted, not an
+// error: the symbol keeps its size and the report says so.
+func TestABoxSmallerThanTheSymbolIsClampedUp(t *testing.T) {
+	code := model.Object{
+		ID: "c", Kind: model.KindBarcode, X: 0, Y: 0, W: 4, H: 40,
+		Barcode: &model.BarcodeProps{
+			Symbology: model.Code128, Data: "1234", ModuleDots: 2, Font: "sans", SizePt: 8,
+		},
+	}
+
+	got := renderOne(t, code)
+	if got.W <= 4 {
+		t.Errorf("width = %d, want the symbol's own width", got.W)
+	}
+}
+
+func renderOne(t *testing.T, o model.Object) raster.Size {
+	t.Helper()
+
+	label := model.Label{
+		ID: "l", Name: "probe", MediaID: "m",
+		DPI: model.DefaultDPI, WidthDots: 600, HeightDots: 200,
+		Objects: model.Objects{o},
+	}
+	result, err := raster.Render(label, mustFontSet(t))
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	return result.Sizes[o.ID]
+}

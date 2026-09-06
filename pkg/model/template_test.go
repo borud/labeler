@@ -2,6 +2,7 @@ package model_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/borud/labeler/pkg/model"
@@ -145,5 +146,116 @@ func TestBoundLabelStillValidates(t *testing.T) {
 
 	if err := bound.Validate(); err != nil {
 		t.Errorf("bound label is invalid: %v", err)
+	}
+}
+
+// Every field a slot can be written into must actually be substituted.
+//
+// The two lists are maintained by hand and in different functions: one says
+// where to look for slots, the other says where to replace them. A field added
+// to the first and forgotten in the second offers the user a variable that
+// silently never resolves, and the only symptom is a label that prints
+// "{{sku}}". This walks every QR field, puts a distinct slot in it, and insists
+// none of them survive binding.
+func TestEveryQRFieldThatAcceptsASlotAlsoBindsIt(t *testing.T) {
+	fields := map[string]func(*model.QRProps, string){
+		"data": func(q *model.QRProps, v string) { q.Kind, q.Data = model.QRURL, v },
+		"email.to": func(q *model.QRProps, v string) {
+			q.Kind, q.Email = model.QREmail, &model.QREmailContent{To: v}
+		},
+		"email.subject": func(q *model.QRProps, v string) {
+			q.Kind, q.Email = model.QREmail, &model.QREmailContent{To: "a@b.c", Subject: v}
+		},
+		"email.body": func(q *model.QRProps, v string) {
+			q.Kind, q.Email = model.QREmail, &model.QREmailContent{To: "a@b.c", Body: v}
+		},
+		"sms.number": func(q *model.QRProps, v string) {
+			q.Kind, q.SMS = model.QRSMS, &model.QRSMSContent{Number: v}
+		},
+		"sms.body": func(q *model.QRProps, v string) {
+			q.Kind, q.SMS = model.QRSMS, &model.QRSMSContent{Number: "1", Body: v}
+		},
+		"wifi.ssid": func(q *model.QRProps, v string) {
+			q.Kind, q.WiFi = model.QRWiFi, &model.QRWiFiContent{SSID: v}
+		},
+		"wifi.password": func(q *model.QRProps, v string) {
+			q.Kind, q.WiFi = model.QRWiFi, &model.QRWiFiContent{SSID: "net", Password: v}
+		},
+		"geo.latitude": func(q *model.QRProps, v string) {
+			q.Kind, q.Geo = model.QRGeo, &model.QRGeoContent{Latitude: v, Longitude: "10"}
+		},
+		"geo.longitude": func(q *model.QRProps, v string) {
+			q.Kind, q.Geo = model.QRGeo, &model.QRGeoContent{Latitude: "63", Longitude: v}
+		},
+		"card.name": func(q *model.QRProps, v string) {
+			q.Kind, q.Card = model.QRCard, &model.QRCardContent{Name: v}
+		},
+		"card.organisation": func(q *model.QRProps, v string) {
+			q.Kind, q.Card = model.QRCard, &model.QRCardContent{Organisation: v}
+		},
+		"card.title": func(q *model.QRProps, v string) {
+			q.Kind, q.Card = model.QRCard, &model.QRCardContent{Title: v}
+		},
+		"card.phone": func(q *model.QRProps, v string) {
+			q.Kind, q.Card = model.QRCard, &model.QRCardContent{Phone: v}
+		},
+		"card.email": func(q *model.QRProps, v string) {
+			q.Kind, q.Card = model.QRCard, &model.QRCardContent{Email: v}
+		},
+		"card.url": func(q *model.QRProps, v string) {
+			q.Kind, q.Card = model.QRCard, &model.QRCardContent{URL: v}
+		},
+	}
+
+	for name, set := range fields {
+		t.Run(name, func(t *testing.T) {
+			props := model.QRProps{ECC: model.ECCMedium, ModuleDots: 3}
+			set(&props, "{{filled}}")
+
+			label := model.Label{
+				ID: "l", Name: "t", MediaID: "m",
+				DPI: model.DefaultDPI, WidthDots: 200, HeightDots: 200,
+				Objects: model.Objects{{ID: "q", Kind: model.KindQR, W: 100, H: 100, QR: &props}},
+			}
+
+			// The field has to be one the slot scanner looks at, or the user
+			// never gets offered it in the first place.
+			if slots := label.Slots(); len(slots) != 1 || slots[0] != "filled" {
+				t.Fatalf("Slots() = %v, want the slot in %s to be found", slots, name)
+			}
+
+			bound := label.Bind(map[string]string{"filled": "REPLACED"})
+			payload := bound.Objects[0].QR.Payload()
+
+			if strings.Contains(payload, "{{") {
+				t.Errorf("%s: slot survived binding; payload is %q", name, payload)
+			}
+			if !strings.Contains(payload, "REPLACED") {
+				t.Errorf("%s: value did not reach the payload; got %q", name, payload)
+			}
+		})
+	}
+}
+
+// The same invariant for the other two kinds that carry slots.
+func TestTextAndBarcodeBindTheirSlots(t *testing.T) {
+	label := model.Label{
+		ID: "l", Name: "t", MediaID: "m",
+		DPI: model.DefaultDPI, WidthDots: 400, HeightDots: 200,
+		Objects: model.Objects{
+			{ID: "t", Kind: model.KindText, W: 200, H: 40,
+				Text: &model.TextProps{Content: "{{filled}}", Font: "sans", SizePt: 10}},
+			{ID: "b", Kind: model.KindBarcode, W: 200, H: 40,
+				Barcode: &model.BarcodeProps{Symbology: model.Code128, Data: "{{filled}}", ModuleDots: 2}},
+		},
+	}
+
+	bound := label.Bind(map[string]string{"filled": "REPLACED"})
+
+	if got := bound.Objects[0].Text.Content; got != "REPLACED" {
+		t.Errorf("text = %q", got)
+	}
+	if got := bound.Objects[1].Barcode.Data; got != "REPLACED" {
+		t.Errorf("barcode = %q", got)
 	}
 }

@@ -71,6 +71,79 @@ func (b *Bitmap) Get(x, y int) bool {
 	return b.Bits[y*b.Stride+x/8]&(0x80>>(x%8)) != 0
 }
 
+// InkBounds returns the smallest rectangle containing every set dot.
+//
+// This is where the object's marks actually are, which is not where its box is.
+// A barcode's box begins with a quiet zone the specification requires, a QR
+// code's with four clear modules, and a line of text with the leading above its
+// ascenders. Aligning boxes therefore does not align what anyone can see: two
+// symbols whose boxes share a grid column have their first bar and their first
+// module in different places.
+//
+// A bitmap with no ink at all reports a zero-width rectangle at the origin,
+// which callers treat as "no opinion" and fall back to the box.
+//
+// The scan is a byte at a time on the outer edges and only descends to bits
+// once a row or column is known to carry ink, so a mostly blank object costs
+// about one pass over its bytes.
+func (b *Bitmap) InkBounds() (x, y, w, h int) {
+	minX, minY := b.Width, b.Height
+	maxX, maxY := -1, -1
+
+	for row := 0; row < b.Height; row++ {
+		start := row * b.Stride
+		line := b.Bits[start : start+b.Stride]
+
+		first, last := -1, -1
+		for i, chunk := range line {
+			if chunk == 0 {
+				continue
+			}
+			if first < 0 {
+				first = i*8 + leadingZeros(chunk)
+			}
+			last = i*8 + 7 - trailingZeros(chunk)
+		}
+		if first < 0 {
+			continue
+		}
+
+		if row < minY {
+			minY = row
+		}
+		maxY = row
+		if first < minX {
+			minX = first
+		}
+		if last > maxX {
+			maxX = last
+		}
+	}
+
+	if maxX < 0 {
+		return 0, 0, 0, 0
+	}
+	return minX, minY, maxX - minX + 1, maxY - minY + 1
+}
+
+func leadingZeros(chunk byte) int {
+	for i := 0; i < 8; i++ {
+		if chunk&(0x80>>i) != 0 {
+			return i
+		}
+	}
+	return 8
+}
+
+func trailingZeros(chunk byte) int {
+	for i := 0; i < 8; i++ {
+		if chunk&(1<<i) != 0 {
+			return i
+		}
+	}
+	return 8
+}
+
 // FillRect sets or clears every dot in a rectangle, clipped to the bitmap.
 func (b *Bitmap) FillRect(x, y, w, h int, ink bool) {
 	for dy := y; dy < y+h; dy++ {

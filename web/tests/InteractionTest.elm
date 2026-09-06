@@ -16,6 +16,22 @@ import Test exposing (Test, describe, test)
 import Types exposing (Object, Props(..), Rotation(..))
 
 
+{-| A rendered size with no ink information, which is what most of these tests
+want: they are about boxes, and an object with no reported ink falls back to its
+box.
+-}
+renderedSize : Int -> Int -> Model.Size
+renderedSize w h =
+    { w = w, h = h, inkX = 0, inkY = 0, inkW = 0, inkH = 0, contentW = 0, contentH = 0, moduleDots = 0 }
+
+
+{-| A rendered size whose marks sit inside its box, the way a barcode's do.
+-}
+inkedSize : Int -> Int -> Int -> Int -> Int -> Int -> Model.Size
+inkedSize w h inkX inkY inkW inkH =
+    { w = w, h = h, inkX = inkX, inkY = inkY, inkW = inkW, inkH = inkH, contentW = w, contentH = h, moduleDots = 0 }
+
+
 {-| An object at (10, 20) measuring 100 x 50.
 -}
 box : String -> Int -> Int -> Int -> Int -> Object
@@ -63,62 +79,97 @@ objects snapped to the same grid line up exactly rather than nearly.
 -}
 snapping : Test
 snapping =
+    let
+        -- Most of these are about boxes, so the ink is the box.
+        onGrid gridMm object =
+            Model.snapObject gridMm 203 (Model.boundsOf Dict.empty object) object
+    in
     describe "snapping to the grid"
         [ test "rounds position and size to the nearest step" <|
             \_ ->
-                Model.snapObject 1 203 (box "a" 11 20 100 53)
+                onGrid 1 (box "a" 11 20 100 53)
                     |> Expect.equal (box "a" 8 24 104 56)
         , test "leaves something already on the grid alone" <|
             \_ ->
-                Model.snapObject 1 203 (box "a" 16 24 96 56)
+                onGrid 1 (box "a" 16 24 96 56)
                     |> Expect.equal (box "a" 16 24 96 56)
         , test "a coarser grid rounds further" <|
             -- 5 mm is 40 dots. A width of 100 is exactly between 80 and 120,
             -- and a tie rounds up.
             \_ ->
-                Model.snapObject 5 203 (box "a" 11 20 100 53)
+                onGrid 5 (box "a" 11 20 100 53)
                     |> Expect.equal (box "a" 0 40 120 40)
         , test "never snaps below one dot, however fine the grid" <|
             -- A grid finer than the print resolution can only pretend to place
             -- things the head cannot.
             \_ ->
-                Model.snapObject 0.01 203 (box "a" 11 21 101 53)
+                onGrid 0.01 (box "a" 11 21 101 53)
                     |> Expect.equal (box "a" 11 21 101 53)
         , test "keeps the size of a content-sized object" <|
             -- A barcode's width belongs to its data, not to the box the user
             -- drew, so snapping may move it but must not resize it.
             \_ ->
-                let
-                    code =
-                        { id = "c"
-                        , name = ""
-                        , x = 11
-                        , y = 20
-                        , w = 101
-                        , h = 53
-                        , rotation = Rotate0
-                        , locked = False
-                        , hidden = False
-                        , props =
-                            Barcode
-                                { symbology = Types.Code128
-                                , data = "1234"
-                                , moduleDots = 2
-                                , showText = False
-                                , font = "sans"
-                                , sizePt = 8
-                                }
-                        }
-                in
-                Model.snapObject 1 203 code
+                onGrid 1 codeObject
                     |> (\o -> ( o.x, o.y, ( o.w, o.h ) ))
                     |> Expect.equal ( 8, 24, ( 101, 53 ) )
         , test "a size is never snapped away to nothing" <|
             \_ ->
-                Model.snapObject 5 203 (box "a" 0 0 3 3)
+                onGrid 5 (box "a" 0 0 3 3)
                     |> (\o -> ( o.w, o.h ))
                     |> Expect.equal ( 4, 4 )
+        , test "puts the marks on the grid, not the box" <|
+            -- The whole reason ink bounds exist. A barcode's box opens with a
+            -- twenty dot quiet zone, so a box on a grid column leaves the first
+            -- bar four dots off it.
+            \_ ->
+                let
+                    object =
+                        box "a" 16 16 154 40
+
+                    sizes =
+                        Dict.fromList [ ( "a", inkedSize 154 40 20 0 114 40 ) ]
+                in
+                Model.snapObject 1 203 (Model.inkBoundsOf sizes object) object
+                    |> .x
+                    -- ink was at 36; the nearest grid line is 40, so the box
+                    -- moves four dots right to put the bars there.
+                    |> Expect.equal 20
+        , test "an object that drew nothing falls back to its box" <|
+            \_ ->
+                let
+                    object =
+                        box "a" 11 20 100 53
+
+                    sizes =
+                        Dict.fromList [ ( "a", inkedSize 100 53 0 0 0 0 ) ]
+                in
+                Model.snapObject 1 203 (Model.inkBoundsOf sizes object) object
+                    |> .x
+                    |> Expect.equal 8
         ]
+
+
+codeObject : Object
+codeObject =
+    { id = "c"
+    , name = ""
+    , x = 11
+    , y = 20
+    , w = 101
+    , h = 53
+    , rotation = Rotate0
+    , locked = False
+    , hidden = False
+    , props =
+        Barcode
+            { symbology = Types.Code128
+            , data = "1234"
+            , moduleDots = 2
+            , showText = False
+            , font = "sans"
+            , sizePt = 8
+            }
+    }
 
 
 {-| Nudging moves by whole grid steps, which is what lets it be undone by
@@ -454,7 +505,7 @@ renderedSizes =
                 -- does not match what printed.
                 let
                     sizes =
-                        Dict.fromList [ ( "a", { w = 240, h = 60 } ) ]
+                        Dict.fromList [ ( "a", (renderedSize 240 60) ) ]
                 in
                 Model.boundsOf sizes (box "a" 10 20 1 60)
                     |> Expect.equal { x = 10, y = 20, w = 240, h = 60 }
@@ -462,7 +513,7 @@ renderedSizes =
             \_ ->
                 let
                     sizes =
-                        Dict.fromList [ ( "a", { w = 240, h = 60 } ) ]
+                        Dict.fromList [ ( "a", (renderedSize 240 60) ) ]
 
                     objects =
                         [ box "a" 10 20 1 60 ]
@@ -474,7 +525,7 @@ renderedSizes =
                     ()
         , test "an object with no rendered size keeps its declared one" <|
             \_ ->
-                Model.boundsOf (Dict.fromList [ ( "other", { w = 9, h = 9 } ) ]) (box "a" 10 20 100 50)
+                Model.boundsOf (Dict.fromList [ ( "other", (renderedSize 9 9) ) ]) (box "a" 10 20 100 50)
                     |> Expect.equal { x = 10, y = 20, w = 100, h = 50 }
         ]
 
@@ -526,7 +577,7 @@ contentResizing =
                 -- thing a resize can change is how many dots a module takes.
                 let
                     drag =
-                        dragFromRendered qrObject { w = 99, h = 99 } (Resizing SouthEast)
+                        dragFromRendered qrObject (renderedSize 99 99) (Resizing SouthEast)
 
                     grown =
                         Model.applyDrag drag 50 40 |> always (Model.applyDrag drag 116 106)
@@ -538,7 +589,7 @@ contentResizing =
             \_ ->
                 let
                     drag =
-                        dragFromRendered qrObject { w = 99, h = 99 } (Resizing SouthEast)
+                        dragFromRendered qrObject (renderedSize 99 99) (Resizing SouthEast)
                 in
                 Expect.equal (moduleDotsOf (Model.applyDrag drag 17 7)) 2
         , test "the module size never reaches zero" <|
@@ -547,7 +598,7 @@ contentResizing =
                 -- drag has to stop rather than pass through it.
                 let
                     drag =
-                        dragFromRendered qrObject { w = 99, h = 99 } (Resizing SouthEast)
+                        dragFromRendered qrObject (renderedSize 99 99) (Resizing SouthEast)
                 in
                 Expect.atLeast 1 (moduleDotsOf (Model.applyDrag drag -900 -900))
         , test "the module size is capped" <|
@@ -556,7 +607,7 @@ contentResizing =
                 -- commands accept; wider spends label without scanning better.
                 let
                     drag =
-                        dragFromRendered qrObject { w = 99, h = 99 } (Resizing SouthEast)
+                        dragFromRendered qrObject (renderedSize 99 99) (Resizing SouthEast)
                 in
                 Expect.atMost 10 (moduleDotsOf (Model.applyDrag drag 5000 5000))
         , test "a north west drag moves the origin by the pointer delta" <|
@@ -566,7 +617,7 @@ contentResizing =
                 -- pointer.
                 let
                     drag =
-                        dragFromRendered qrObject { w = 99, h = 99 } (Resizing NorthWest)
+                        dragFromRendered qrObject (renderedSize 99 99) (Resizing NorthWest)
 
                     resized =
                         Model.applyDrag drag 20 30
@@ -576,7 +627,7 @@ contentResizing =
             \_ ->
                 let
                     drag =
-                        dragFromRendered qrObject { w = 99, h = 99 } (Resizing NorthWest)
+                        dragFromRendered qrObject (renderedSize 99 99) (Resizing NorthWest)
                 in
                 Expect.greaterThan 3 (moduleDotsOf (Model.applyDrag drag 20 30))
         ]
