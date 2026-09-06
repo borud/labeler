@@ -307,8 +307,9 @@ func TestFitShrinksToBox(t *testing.T) {
 	props := textProps("This is a fairly long sentence")
 	props.SizePt = 24
 	props.Fit = true
+	props.Wrap = true
 
-	layout, err := raster.LayoutText(props, 150, 40, testDPI, mustFontSet(t))
+	layout, err := raster.LayoutText(props, 260, 120, testDPI, mustFontSet(t))
 	if err != nil {
 		t.Fatalf("LayoutText: %v", err)
 	}
@@ -317,8 +318,35 @@ func TestFitShrinksToBox(t *testing.T) {
 	if layout.SizePt >= props.SizePt {
 		t.Errorf("size stayed at %g pt, want smaller than %g", layout.SizePt, props.SizePt)
 	}
-	if layout.Width > 150 || layout.Height > 40 {
-		t.Errorf("fitted text is %dx%d, want within 150x40", layout.Width, layout.Height)
+	if layout.Width > 260 || layout.Height > 120 {
+		t.Errorf("fitted text is %dx%d, want within 260x120", layout.Width, layout.Height)
+	}
+}
+
+func TestFitStopsAtALegibleSize(t *testing.T) {
+	// A capital letter at 6 pt is about eleven dots tall at 203 dpi, already at
+	// the edge of what a thermal head resolves. Shrinking past that to make
+	// something fit produces a smudge that looks deliberate, which is worse
+	// than text that visibly overflows.
+	props := textProps("This sentence cannot possibly fit in the box it has been given")
+	props.SizePt = 24
+	props.Fit = true
+
+	layout, err := raster.LayoutText(props, 40, 20, testDPI, mustFontSet(t))
+	if err != nil {
+		t.Fatalf("LayoutText: %v", err)
+	}
+	defer layout.Face.Close()
+
+	if layout.SizePt < 6 {
+		t.Errorf("shrank to %g pt, below the legible floor", layout.SizePt)
+	}
+	// And it shrank as far as it usefully could rather than giving up.
+	if layout.SizePt >= props.SizePt {
+		t.Errorf("size stayed at %g pt; shrink to fit should get as close as it can", layout.SizePt)
+	}
+	if layout.Width <= 40 {
+		t.Error("expected the layout to report an overflow it could not resolve")
 	}
 }
 

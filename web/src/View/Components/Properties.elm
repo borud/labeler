@@ -13,6 +13,7 @@ than fit. The height never changes.
 -}
 
 import Api exposing (RemoteData(..))
+import Dict
 import Html exposing (Html, button, div, input, label, option, p, select, span, text, textarea)
 import Html.Attributes as Attr exposing (checked, class, classList, step, title, type_, value)
 import Html.Events exposing (onCheck, onClick, onInput)
@@ -49,7 +50,7 @@ view model editor =
                 div [ class "properties-groups" ]
                     (identity object
                         :: geometry editor object
-                        ++ propsFields model object
+                        ++ propsFields model editor object
                     )
         ]
 
@@ -124,11 +125,11 @@ geometry editor object =
 -- PER-KIND FIELDS
 
 
-propsFields : Model -> Object -> List (Html Msg)
-propsFields model object =
+propsFields : Model -> Editor -> Object -> List (Html Msg)
+propsFields model editor object =
     case object.props of
         Text data ->
-            textFields model data
+            textFields model editor object data
 
         Rect data ->
             rectFields data
@@ -149,8 +150,8 @@ propsFields model object =
             qrFields data
 
 
-textFields : Model -> TextData -> List (Html Msg)
-textFields model data =
+textFields : Model -> Editor -> Object -> TextData -> List (Html Msg)
+textFields model editor object data =
     let
         set f =
             UpdateSelected (mapText f)
@@ -182,6 +183,7 @@ textFields model data =
                 ]
                 []
             , span [ class "unit" ] [ text "pt" ]
+            , shrinkNotice editor object data
             ]
         , field "Style"
             [ checkbox "Bold" data.bold (\v -> set (\d -> { d | bold = v }))
@@ -221,6 +223,33 @@ textFields model data =
             ]
         ]
     ]
+
+
+{-| What shrink-to-fit actually did.
+
+Without this the size field says 20 while the label prints 12, and the only
+symptom is that the text looks coarse — which reads as a rendering fault rather
+than as the box being too small. At 203 dpi the difference between 20 pt and
+12 pt is the difference between clean letterforms and visibly chunky ones, so it
+has to be said out loud.
+
+-}
+shrinkNotice : Editor -> Object -> TextData -> Html Msg
+shrinkNotice editor object data =
+    case Dict.get object.id editor.textMetrics of
+        Just metrics ->
+            if metrics.sizePt < data.sizePt - 0.01 then
+                span
+                    [ class "shrink-notice"
+                    , title "Shrink to fit made the text smaller so it would fit the box. Enlarge the box, or reduce the size yourself, to print at a cleaner size."
+                    ]
+                    [ text ("→ prints at " ++ String.fromFloat metrics.sizePt ++ " pt") ]
+
+            else
+                text ""
+
+        Nothing ->
+            text ""
 
 
 rectFields : RectData -> List (Html Msg)

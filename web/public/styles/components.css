@@ -280,6 +280,14 @@
     font-size: 11px;
 }
 
+/* Shrink-to-fit changing the size behind the user's back is the sort of thing
+ * that gets blamed on the renderer, so it is called out rather than muted. */
+.shrink-notice {
+    color: var(--danger);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
 .field-unlabelled .field-label {
     visibility: hidden;
 }

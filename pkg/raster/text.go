@@ -43,9 +43,13 @@ func renderSettings(smoothing model.TextSmoothing) (font.Hinting, uint8) {
 	return font.HintingFull, thresholdNormal
 }
 
-// minFitSizePt bounds the shrink-to-fit search. Below this nothing is legible
-// at 203 dpi, so failing to fit is more useful than printing a smudge.
-const minFitSizePt = 4
+// minFitSizePt bounds the shrink-to-fit search.
+//
+// A capital letter at 6 pt is about eleven dots tall at 203 dpi, which is
+// already at the edge of what survives a thermal head. Shrinking further to
+// make text fit produces something nobody can read, and text that visibly
+// overflows its box is more useful than a smudge that looks deliberate.
+const minFitSizePt = 6
 
 // TextLayout is the result of fitting a string into a box: the lines to draw,
 // the face to draw them with, and the space they occupy.
@@ -86,18 +90,40 @@ func LayoutText(props model.TextProps, boxW, boxH, dpi int, fonts *FontSet) (*Te
 	// reason about, and a linear walk down from the requested size is easier to
 	// follow than a binary search over a monotone-but-not-obviously-so
 	// predicate.
+	//
+	// When nothing fits, the smallest size tried is kept rather than the one
+	// asked for. Shrinking as far as is useful and then overflowing a little is
+	// closer to what "shrink to fit" was asked to do than not shrinking at all
+	// and overflowing a lot.
+	var smallest *TextLayout
+
 	for size := props.SizePt - 1; size >= minFitSizePt; size-- {
 		candidate, err := layoutAt(props, boxW, dpi, fonts, size)
 		if err != nil {
+			closeLayout(smallest)
 			return nil, err
 		}
 		if candidate.fitsIn(boxW, boxH) {
 			layout.Face.Close()
+			closeLayout(smallest)
 			return candidate, nil
 		}
-		candidate.Face.Close()
+
+		closeLayout(smallest)
+		smallest = candidate
+	}
+
+	if smallest != nil {
+		layout.Face.Close()
+		return smallest, nil
 	}
 	return layout, nil
+}
+
+func closeLayout(l *TextLayout) {
+	if l != nil {
+		l.Face.Close()
+	}
 }
 
 // layoutAt lays the text out at one specific size. Only the box width matters
