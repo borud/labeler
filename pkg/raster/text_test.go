@@ -1,8 +1,13 @@
 package raster_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/gofont/goregular"
 
 	"github.com/borud/tspl/pkg/model"
 	"github.com/borud/tspl/pkg/raster"
@@ -79,7 +84,7 @@ func TestFontSetHasBuiltins(t *testing.T) {
 func TestFontSetFallsBackToRegular(t *testing.T) {
 	// Go Mono has no italic. Asking for it must still produce a usable face
 	// rather than failing the whole render.
-	face, err := mustFontSet(t).Face(raster.FamilyMono, false, true, 10, testDPI)
+	face, err := mustFontSet(t).Face(raster.FamilyMono, false, true, 10, testDPI, font.HintingFull)
 	if err != nil {
 		t.Fatalf("Face: %v", err)
 	}
@@ -87,7 +92,7 @@ func TestFontSetFallsBackToRegular(t *testing.T) {
 }
 
 func TestFontSetRejectsUnknownFamily(t *testing.T) {
-	if _, err := mustFontSet(t).Face("no-such-font", false, false, 10, testDPI); err == nil {
+	if _, err := mustFontSet(t).Face("no-such-font", false, false, 10, testDPI, font.HintingFull); err == nil {
 		t.Error("unknown family accepted, want error")
 	}
 }
@@ -95,16 +100,16 @@ func TestFontSetRejectsUnknownFamily(t *testing.T) {
 func TestFontSetRejectsBadSize(t *testing.T) {
 	fs := mustFontSet(t)
 
-	if _, err := fs.Face(raster.FamilySans, false, false, 0, testDPI); err == nil {
+	if _, err := fs.Face(raster.FamilySans, false, false, 0, testDPI, font.HintingFull); err == nil {
 		t.Error("zero size accepted, want error")
 	}
-	if _, err := fs.Face(raster.FamilySans, false, false, 10, 0); err == nil {
+	if _, err := fs.Face(raster.FamilySans, false, false, 10, 0, font.HintingFull); err == nil {
 		t.Error("zero dpi accepted, want error")
 	}
 }
 
 func TestFontSetEmptyFamilyUsesSans(t *testing.T) {
-	face, err := mustFontSet(t).Face("", false, false, 10, testDPI)
+	face, err := mustFontSet(t).Face("", false, false, 10, testDPI, font.HintingFull)
 	if err != nil {
 		t.Fatalf("Face: %v", err)
 	}
@@ -429,5 +434,126 @@ func TestTextIsClippedToItsBox(t *testing.T) {
 
 	if b.Width != 60 || b.Height != 30 {
 		t.Fatalf("bitmap is %dx%d, want 60x30", b.Width, b.Height)
+	}
+}
+
+func TestSmoothingChangesInkCoverage(t *testing.T) {
+	// A thermal printer has no grey, so smoothing works by moving the line at
+	// which a partly covered dot becomes ink. More ink fills in the ragged edge
+	// of a curve, which is what reads as smoother.
+	fs := mustFontSet(t)
+
+	ink := map[model.TextSmoothing]int{}
+	for _, smoothing := range model.TextSmoothings {
+		props := textProps("Sensor Regulering 38°")
+		props.SizePt = 9
+		props.Smoothing = smoothing
+
+		b, err := raster.DrawText(props, 400, 60, testDPI, fs)
+		if err != nil {
+			t.Fatalf("DrawText(%s): %v", smoothing, err)
+		}
+		ink[smoothing] = inkCount(b)
+	}
+
+	if !(ink[model.SmoothingCrisp] < ink[model.SmoothingNormal]) {
+		t.Errorf("normal is not heavier than crisp: %d vs %d", ink[model.SmoothingNormal], ink[model.SmoothingCrisp])
+	}
+	if !(ink[model.SmoothingNormal] < ink[model.SmoothingSmooth]) {
+		t.Errorf("smooth is not heavier than normal: %d vs %d", ink[model.SmoothingSmooth], ink[model.SmoothingNormal])
+	}
+}
+
+func TestUnsetSmoothingIsNormal(t *testing.T) {
+	// Labels written before smoothing existed must keep rendering the way they
+	// did, which is what an unset value means.
+	fs := mustFontSet(t)
+
+	unset := textProps("Sensor")
+	explicit := textProps("Sensor")
+	explicit.Smoothing = model.SmoothingNormal
+
+	a, err := raster.DrawText(unset, 200, 40, testDPI, fs)
+	if err != nil {
+		t.Fatalf("DrawText: %v", err)
+	}
+	b, err := raster.DrawText(explicit, 200, 40, testDPI, fs)
+	if err != nil {
+		t.Fatalf("DrawText: %v", err)
+	}
+
+	if inkCount(a) != inkCount(b) {
+		t.Errorf("unset differs from normal: %d vs %d dots", inkCount(a), inkCount(b))
+	}
+}
+
+func TestSmoothingStillFitsItsBox(t *testing.T) {
+	// The heavier settings must not spill outside the object.
+	for _, smoothing := range model.TextSmoothings {
+		props := textProps("Sensor Regulering")
+		props.Smoothing = smoothing
+
+		b, err := raster.DrawText(props, 120, 30, testDPI, mustFontSet(t))
+		if err != nil {
+			t.Fatalf("DrawText(%s): %v", smoothing, err)
+		}
+		if b.Width != 120 || b.Height != 30 {
+			t.Errorf("%s produced %dx%d, want 120x30", smoothing, b.Width, b.Height)
+		}
+	}
+}
+
+func TestAllBuiltinFamiliesRender(t *testing.T) {
+	fs := mustFontSet(t)
+
+	families := fs.Families()
+	if len(families) < 4 {
+		t.Fatalf("only %d families: %v", len(families), families)
+	}
+
+	for _, family := range families {
+		t.Run(family, func(t *testing.T) {
+			for _, style := range []struct{ bold, italic bool }{
+				{false, false}, {true, false}, {false, true}, {true, true},
+			} {
+				props := textProps("Ægir Ø 123")
+				props.Font = family
+				props.Bold = style.bold
+				props.Italic = style.italic
+
+				b, err := raster.DrawText(props, 300, 40, testDPI, fs)
+				if err != nil {
+					t.Fatalf("DrawText(%s bold=%v italic=%v): %v", family, style.bold, style.italic, err)
+				}
+				if inkCount(b) == 0 {
+					t.Errorf("%s bold=%v italic=%v drew nothing", family, style.bold, style.italic)
+				}
+			}
+		})
+	}
+}
+
+func TestLoadDirWalksSubdirectories(t *testing.T) {
+	// A font family often arrives as a folder of weights, and having to
+	// flatten it before the server will see it is a pointless chore.
+	dir := t.TempDir()
+	nested := filepath.Join(dir, "acme", "weights")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	// Reuse a built-in as a stand-in for a user supplied file.
+	if err := os.WriteFile(filepath.Join(nested, "regular.ttf"), goregular.TTF, 0o644); err != nil {
+		t.Fatalf("write font: %v", err)
+	}
+
+	fs := mustFontSet(t)
+	before := len(fs.Families())
+
+	if err := fs.LoadDir(dir); err != nil {
+		t.Fatalf("LoadDir: %v", err)
+	}
+	if len(fs.Families()) <= before {
+		t.Errorf("families did not grow: %v", fs.Families())
 	}
 }

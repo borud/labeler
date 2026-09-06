@@ -13,14 +13,35 @@ import (
 	"github.com/borud/tspl/pkg/model"
 )
 
-// TextThreshold is the coverage at which an antialiased glyph pixel becomes a
-// printed dot.
+// Thresholds at which an antialiased glyph pixel becomes a printed dot.
 //
 // The font rasterizer produces coverage, but a thermal dot is burned or it is
-// not, so the greys have to resolve one way or the other. Half coverage is the
-// neutral choice: lowering it fattens every stem, raising it drops the thin
-// ones entirely.
-const TextThreshold = 0x80
+// not, so the greys have to resolve one way or the other. Where that line falls
+// is the single largest influence on how smooth text looks: a higher threshold
+// inks the partly covered dots along a curve, which fills the ragged edge in and
+// reads as smoother and more solid. Too high and the counters of small letters
+// close up.
+const (
+	thresholdCrisp  = 0x80
+	thresholdNormal = 0x98
+	thresholdSmooth = 0xB0
+)
+
+// renderSettings are the rasterizer settings for a smoothing choice.
+//
+// Hinting snaps outlines to the dot grid. That keeps stems an even weight, and
+// at very small sizes it is what stops a stem falling between two dots and
+// vanishing — but it also flattens curves, which is exactly what the smooth
+// setting is trying to avoid.
+func renderSettings(smoothing model.TextSmoothing) (font.Hinting, uint8) {
+	switch smoothing {
+	case model.SmoothingCrisp:
+		return font.HintingFull, thresholdCrisp
+	case model.SmoothingSmooth:
+		return font.HintingNone, thresholdSmooth
+	}
+	return font.HintingFull, thresholdNormal
+}
 
 // minFitSizePt bounds the shrink-to-fit search. Below this nothing is legible
 // at 203 dpi, so failing to fit is more useful than printing a smudge.
@@ -82,7 +103,9 @@ func LayoutText(props model.TextProps, boxW, boxH, dpi int, fonts *FontSet) (*Te
 // layoutAt lays the text out at one specific size. Only the box width matters
 // here: it bounds wrapping. The height is checked afterwards by fitsIn.
 func layoutAt(props model.TextProps, boxW, dpi int, fonts *FontSet, sizePt float64) (*TextLayout, error) {
-	face, err := fonts.Face(props.Font, props.Bold, props.Italic, sizePt, dpi)
+	hinting, _ := renderSettings(props.Smoothing)
+
+	face, err := fonts.Face(props.Font, props.Bold, props.Italic, sizePt, dpi, hinting)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +221,9 @@ func DrawText(props model.TextProps, boxW, boxH, dpi int, fonts *FontSet) (*Bitm
 		baseline += layout.LineHeight
 	}
 
-	b, err := FromGray(gray, TextThreshold)
+	_, threshold := renderSettings(props.Smoothing)
+
+	b, err := FromGray(gray, threshold)
 	if err != nil {
 		return nil, err
 	}

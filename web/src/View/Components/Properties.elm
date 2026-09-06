@@ -202,6 +202,14 @@ textFields model data =
             [ checkbox "Reflow" data.wrap (\v -> set (\d -> { d | wrap = v }))
             , checkbox "Shrink" data.fit (\v -> set (\d -> { d | fit = v }))
             ]
+        , field "Edges"
+            [ select
+                [ class "select"
+                , onInput (\v -> set (\d -> { d | smoothing = smoothingFrom v }))
+                , title "A thermal printer has no grey, so this trades smoother curves against crisper stems."
+                ]
+                (List.map (smoothingOption data.smoothing) Types.allSmoothings)
+            ]
         , field ""
             [ span [ class "hint" ]
                 [ text
@@ -614,6 +622,21 @@ checkbox name current toMsg =
         [ input [ type_ "checkbox", checked current, onCheck toMsg ] []
         , span [] [ text name ]
         ]
+
+
+smoothingOption : Types.Smoothing -> Types.Smoothing -> Html Msg
+smoothingOption current smoothing =
+    option
+        [ value (Types.smoothingToString smoothing), Attr.selected (smoothing == current) ]
+        [ text (Types.smoothingLabel smoothing) ]
+
+
+smoothingFrom : String -> Types.Smoothing
+smoothingFrom s =
+    Types.allSmoothings
+        |> List.filter (\v -> Types.smoothingToString v == s)
+        |> List.head
+        |> Maybe.withDefault Types.NormalSmoothing
 
 
 alignOption : Types.Align -> Types.Align -> Html Msg

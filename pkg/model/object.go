@@ -73,6 +73,45 @@ const (
 	VAlignBottom VAlign = "bottom"
 )
 
+// TextSmoothing trades edge smoothness against stem crispness.
+//
+// A thermal printer has no grey: a dot is burned or it is not, so text cannot
+// be antialiased and there is a floor on how smooth it can be. What can be
+// changed is how much of a partly covered dot counts as ink, and whether glyph
+// outlines are snapped to the dot grid.
+//
+// More ink fills in the ragged edge of a curve and makes small text read as
+// smoother and more solid. Snapping keeps stems an even weight but flattens
+// curves. The two are set together because choosing them separately means
+// understanding a rasterizer.
+type TextSmoothing string
+
+// The smoothing settings.
+const (
+	// SmoothingCrisp snaps to the dot grid and inks only well-covered dots.
+	// The sharpest option, and the one that keeps very small text legible.
+	SmoothingCrisp TextSmoothing = "crisp"
+	// SmoothingNormal snaps to the grid with a little more ink.
+	SmoothingNormal TextSmoothing = "normal"
+	// SmoothingSmooth leaves outlines unsnapped and inks generously, which
+	// rounds curves at the cost of slightly uneven stems.
+	SmoothingSmooth TextSmoothing = "smooth"
+)
+
+// TextSmoothings lists the settings in the order a user interface offers them.
+var TextSmoothings = []TextSmoothing{SmoothingCrisp, SmoothingNormal, SmoothingSmooth}
+
+// Label returns a human readable name.
+func (s TextSmoothing) Label() string {
+	switch s {
+	case SmoothingCrisp:
+		return "Crisp"
+	case SmoothingSmooth:
+		return "Smooth"
+	}
+	return "Normal"
+}
+
 // TextProps is the payload of a KindText object.
 //
 // Font names a family in the renderer's font set; Bold and Italic select the
@@ -92,6 +131,10 @@ type TextProps struct {
 	Fit bool `json:"fit,omitempty"`
 	// Invert prints white text on a black field, the way TSPL's REVERSE does.
 	Invert bool `json:"invert,omitempty"`
+	// Smoothing trades edge smoothness against stem crispness. An unset value
+	// is Normal, so labels written before this existed keep rendering the way
+	// they did.
+	Smoothing TextSmoothing `json:"smoothing,omitempty"`
 }
 
 // RectProps is the payload of a KindRect object.

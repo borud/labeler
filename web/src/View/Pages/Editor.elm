@@ -126,6 +126,7 @@ newObjects =
             , wrap = True
             , fit = False
             , invert = False
+            , smoothing = Types.NormalSmoothing
             }
       )
     , ( "Box", Icons.box, Rect { fill = False, thickness = 2, radius = 0 } )

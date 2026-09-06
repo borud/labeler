@@ -2,6 +2,7 @@ package raster
 
 import (
 	"fmt"
+	iofs "io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -11,19 +12,34 @@ import (
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/gobolditalic"
 	"golang.org/x/image/font/gofont/goitalic"
+	"golang.org/x/image/font/gofont/gomedium"
+	"golang.org/x/image/font/gofont/gomediumitalic"
 	"golang.org/x/image/font/gofont/gomono"
 	"golang.org/x/image/font/gofont/gomonobold"
+	"golang.org/x/image/font/gofont/gomonobolditalic"
+	"golang.org/x/image/font/gofont/gomonoitalic"
 	"golang.org/x/image/font/gofont/goregular"
+	"golang.org/x/image/font/gofont/gosmallcaps"
+	"golang.org/x/image/font/gofont/gosmallcapsitalic"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/font/sfnt"
 )
 
-// Built-in font family names. These are the Go fonts, which ship as Go source
-// under a BSD licence, so the binary carries usable defaults with no font file
-// to redistribute and no licence to audit. Users add their own with LoadDir.
+// Built-in font family names.
+//
+// These are the Go fonts, which ship as Go source under a BSD licence, so the
+// binary carries usable defaults with no font file to redistribute and no
+// licence to audit. Users add their own with LoadDir.
+//
+// The medium weight and small caps earn their place on a label specifically: a
+// heavier stem survives 203 dpi at small sizes far better than a regular one,
+// and small caps fit more characters into a fixed width than upper case does
+// without dropping to a size nobody can read.
 const (
-	FamilySans = "sans"
-	FamilyMono = "mono"
+	FamilySans       = "sans"
+	FamilySansMedium = "sans medium"
+	FamilySmallCaps  = "small caps"
+	FamilyMono       = "mono"
 )
 
 // variant identifies one face within a family.
@@ -55,8 +71,21 @@ func NewFontSet() (*FontSet, error) {
 		{variant{FamilySans, true, false}, gobold.TTF},
 		{variant{FamilySans, false, true}, goitalic.TTF},
 		{variant{FamilySans, true, true}, gobolditalic.TTF},
+
+		{variant{FamilySansMedium, false, false}, gomedium.TTF},
+		{variant{FamilySansMedium, false, true}, gomediumitalic.TTF},
+		// Medium has no bold of its own; the lookup falls back to Go Bold,
+		// which is the next weight up and reads as the bold of this family.
+		{variant{FamilySansMedium, true, false}, gobold.TTF},
+		{variant{FamilySansMedium, true, true}, gobolditalic.TTF},
+
+		{variant{FamilySmallCaps, false, false}, gosmallcaps.TTF},
+		{variant{FamilySmallCaps, false, true}, gosmallcapsitalic.TTF},
+
 		{variant{FamilyMono, false, false}, gomono.TTF},
 		{variant{FamilyMono, true, false}, gomonobold.TTF},
+		{variant{FamilyMono, false, true}, gomonoitalic.TTF},
+		{variant{FamilyMono, true, true}, gomonobolditalic.TTF},
 	}
 
 	fs := &FontSet{fonts: make(map[variant]*sfnt.Font, len(builtin))}
@@ -79,30 +108,25 @@ func (fs *FontSet) LoadDir(dir string) error {
 		return nil
 	}
 
-	entries, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
 		return nil
 	}
-	if err != nil {
-		return fmt.Errorf("read font dir %q: %w", dir, err)
-	}
 
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
+	// Walking rather than listing, so a font family that arrives as a folder of
+	// weights can simply be dropped in whole.
+	return filepath.WalkDir(dir, func(path string, entry iofs.DirEntry, err error) error {
+		if err != nil {
+			return fmt.Errorf("read font dir %q: %w", dir, err)
 		}
-		switch strings.ToLower(filepath.Ext(e.Name())) {
+		if entry.IsDir() {
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(entry.Name())) {
 		case ".ttf", ".otf":
-		default:
-			continue
+			return fs.loadFile(path)
 		}
-
-		path := filepath.Join(dir, e.Name())
-		if err := fs.loadFile(path); err != nil {
-			return err
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // loadFile parses one font file and registers it under the family and style it
@@ -161,7 +185,7 @@ func (fs *FontSet) Families() []string {
 // When the exact style is missing it falls back to the regular weight of the
 // same family rather than failing: a label that asked for bold italic should
 // still print, just without the emphasis.
-func (fs *FontSet) Face(family string, bold, italic bool, sizePt float64, dpi int) (font.Face, error) {
+func (fs *FontSet) Face(family string, bold, italic bool, sizePt float64, dpi int, hinting font.Hinting) (font.Face, error) {
 	if sizePt <= 0 {
 		return nil, fmt.Errorf("font size must be positive, got %g pt", sizePt)
 	}
@@ -174,12 +198,10 @@ func (fs *FontSet) Face(family string, bold, italic bool, sizePt float64, dpi in
 		return nil, err
 	}
 
-	// Full hinting matters far more at 203 dpi than it does on screen: an
-	// unhinted stem can land between two dots and disappear entirely.
 	face, err := opentype.NewFace(f, &opentype.FaceOptions{
 		Size:    sizePt,
 		DPI:     float64(dpi),
-		Hinting: font.HintingFull,
+		Hinting: hinting,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open face %q at %g pt: %w", family, sizePt, err)

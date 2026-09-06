@@ -28,7 +28,11 @@ module Types exposing
     , TextData
     , VAlign(..)
     , WiFiFields
+    , Smoothing(..)
     , alignToString
+    , allSmoothings
+    , smoothingLabel
+    , smoothingToString
     , qrKind
     , qrKindLabel
     , qrSummary
@@ -291,6 +295,64 @@ valignFromString s =
             VAlignTop
 
 
+{-| How text edges resolve to dots.
+
+A thermal printer has no grey, so text cannot be antialiased and there is a
+floor on how smooth it can be. What can change is how much of a partly covered
+dot counts as ink and whether outlines snap to the dot grid. More ink fills in
+the ragged edge of a curve; snapping keeps stems even but flattens curves.
+
+-}
+type Smoothing
+    = Crisp
+    | NormalSmoothing
+    | Smooth
+
+
+allSmoothings : List Smoothing
+allSmoothings =
+    [ Crisp, NormalSmoothing, Smooth ]
+
+
+smoothingToString : Smoothing -> String
+smoothingToString smoothing =
+    case smoothing of
+        Crisp ->
+            "crisp"
+
+        Smooth ->
+            "smooth"
+
+        NormalSmoothing ->
+            "normal"
+
+
+smoothingLabel : Smoothing -> String
+smoothingLabel smoothing =
+    case smoothing of
+        Crisp ->
+            "Crisp"
+
+        Smooth ->
+            "Smooth"
+
+        NormalSmoothing ->
+            "Normal"
+
+
+smoothingFromString : String -> Smoothing
+smoothingFromString s =
+    case s of
+        "crisp" ->
+            Crisp
+
+        "smooth" ->
+            Smooth
+
+        _ ->
+            NormalSmoothing
+
+
 type alias TextData =
     { content : String
     , font : String
@@ -303,6 +365,7 @@ type alias TextData =
     , wrap : Bool
     , fit : Bool
     , invert : Bool
+    , smoothing : Smoothing
     }
 
 
@@ -942,7 +1005,10 @@ decodeProps =
 
 decodeText : D.Decoder TextData
 decodeText =
-    D.map8 (\content font sizePt bold italic align valign rest -> TextData content font sizePt bold italic align valign rest.lineSpacing rest.wrap rest.fit rest.invert)
+    D.map8
+        (\content font sizePt bold italic align valign rest ->
+            TextData content font sizePt bold italic align valign rest.lineSpacing rest.wrap rest.fit rest.invert rest.smoothing
+        )
         (optional "content" D.string "")
         (optional "font" D.string "sans")
         (optional "sizePt" D.float 12)
@@ -950,11 +1016,15 @@ decodeText =
         (optional "italic" D.bool False)
         (D.map alignFromString (optional "align" D.string "left"))
         (D.map valignFromString (optional "valign" D.string "top"))
-        (D.map4 (\lineSpacing wrap fit invert -> { lineSpacing = lineSpacing, wrap = wrap, fit = fit, invert = invert })
+        (D.map5
+            (\lineSpacing wrap fit invert smoothing ->
+                { lineSpacing = lineSpacing, wrap = wrap, fit = fit, invert = invert, smoothing = smoothing }
+            )
             (optional "lineSpacing" D.float 0)
             (optional "wrap" D.bool False)
             (optional "fit" D.bool False)
             (optional "invert" D.bool False)
+            (D.map smoothingFromString (optional "smoothing" D.string "normal"))
         )
 
 
@@ -1226,6 +1296,7 @@ encodeProps props =
                 , ( "wrap", E.bool data.wrap )
                 , ( "fit", E.bool data.fit )
                 , ( "invert", E.bool data.invert )
+                , ( "smoothing", E.string (smoothingToString data.smoothing) )
                 ]
             )
 
