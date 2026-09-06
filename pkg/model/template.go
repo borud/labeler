@@ -3,7 +3,9 @@ package model
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // slotPattern matches a template slot reference such as {{sku}}. Names are
@@ -41,12 +43,26 @@ func (l Label) Slots() []string {
 // the empty string: printing a label with one field blank is more useful than
 // refusing to print at all.
 func (l Label) Bind(params map[string]string) Label {
+	return l.BindAt(time.Now(), params)
+}
+
+// BindAt is Bind with the clock supplied.
+//
+// A date field resolves against a time rather than reading one, so the same
+// label binds to the same text in a test as it does on the printer. Every other
+// field type ignores it.
+func (l Label) BindAt(now time.Time, params map[string]string) Label {
 	values := make(map[string]string, len(l.Params))
 	for _, p := range l.Params {
-		values[p.Name] = p.Default
+		values[p.Name] = p.resolve(now, params[p.Name])
 	}
 	for name, v := range params {
-		values[name] = v
+		// A slot the label never declared has no type and no default, so the
+		// supplied value is all there is. Typing {{sku}} and printing it
+		// without declaring it first has to work.
+		if _, declared := values[name]; !declared {
+			values[name] = v
+		}
 	}
 
 	bound := l
@@ -55,6 +71,72 @@ func (l Label) Bind(params map[string]string) Label {
 		bound.Objects[i] = bindObject(o, values)
 	}
 	return bound
+}
+
+// resolve turns a supplied value into the text that goes on the label.
+//
+// A date ignores what was supplied. It is the one field type whose value is not
+// the user's to give: "today" is what makes a production date a production date
+// rather than a number somebody typed, and an expiry date is the same fact
+// offset. Letting a value through would quietly turn one into the other.
+func (p ParamDef) resolve(now time.Time, supplied string) string {
+	switch p.Kind {
+	case ParamDate:
+		return Strftime(p.Format, now.AddDate(0, 0, p.OffsetDays))
+
+	case ParamNumber:
+		return p.formatNumber(pick(supplied, p.Default))
+	}
+
+	return pick(supplied, p.Default)
+}
+
+// formatNumber prints a number to a fixed width and precision.
+//
+// Something that will not parse is passed through untouched rather than
+// replaced with a zero. A field holding "N/A" prints "N/A", which is visibly
+// wrong on the label and can be fixed; a silent 0 is indistinguishable from a
+// real reading.
+func (p ParamDef) formatNumber(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return ""
+	}
+
+	n, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil {
+		return value
+	}
+
+	decimals := p.Decimals
+	if decimals < 0 {
+		decimals = 0
+	}
+	text := strconv.FormatFloat(n, 'f', decimals, 64)
+
+	// Padding counts the integer part only, so asking for six digits and two
+	// decimals gives 000042.50 rather than 042.50 — the width of the number,
+	// not the width of the string.
+	sign := ""
+	if strings.HasPrefix(text, "-") {
+		sign, text = "-", text[1:]
+	}
+
+	whole, fraction, hasFraction := strings.Cut(text, ".")
+	for len(whole) < p.Digits {
+		whole = "0" + whole
+	}
+	if hasFraction {
+		return sign + whole + "." + fraction
+	}
+	return sign + whole
+}
+
+func pick(supplied, fallback string) string {
+	if supplied != "" {
+		return supplied
+	}
+	return fallback
 }
 
 // slotsIn returns the slot names referenced by one object.

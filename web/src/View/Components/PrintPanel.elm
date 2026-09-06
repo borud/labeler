@@ -76,18 +76,139 @@ input is cheaper than letting someone discover it at the printer.
 -}
 fieldCard : Editor -> String -> Html Msg
 fieldCard editor name =
+    let
+        param =
+            paramFor editor name
+    in
     div [ class "field-card" ]
         [ div [ class "field-card-head" ]
-            [ span [ class "field-name mono" ] [ text ("{{" ++ name ++ "}}") ] ]
-        , input
-            [ class "input"
-            , placeholder "Preview value"
-            , value (Maybe.withDefault "" (Dict.get name editor.previewParams))
-            , onInput (SetPreviewParam name)
-            , Attr.attribute "aria-label" ("Preview value for " ++ name)
+            [ span [ class "field-name mono" ] [ text ("{{" ++ name ++ "}}") ]
+            , kindSelect param
             ]
-            []
+        , kindFields param
+        , case param.kind of
+            Types.ParamDate ->
+                -- A date has no value to stand in for: it is whatever the clock
+                -- says at the moment of printing, so the canvas already shows
+                -- the real thing.
+                p [ class "hint" ] [ text "Resolved from the clock when it prints." ]
+
+            _ ->
+                input
+                    [ class "input"
+                    , placeholder "Preview value"
+                    , value (Maybe.withDefault "" (Dict.get name editor.previewParams))
+                    , onInput (SetPreviewParam name)
+                    , Attr.attribute "aria-label" ("Preview value for " ++ name)
+                    ]
+                    []
         ]
+
+
+{-| A field's declaration, or what it would be if it had one.
+
+An undeclared field is text with no default, which is exactly what
+`Types.newParam` describes, so the two cases need no separate handling
+downstream.
+
+-}
+paramFor : Editor -> String -> Types.ParamDef
+paramFor editor name =
+    editor.label.params
+        |> List.filter (\p -> p.name == name)
+        |> List.head
+        |> Maybe.withDefault (Types.newParam name)
+
+
+kindSelect : Types.ParamDef -> Html Msg
+kindSelect param =
+    select
+        [ class "select select-narrow"
+        , Attr.attribute "aria-label" ("Type of " ++ param.name)
+        , onInput (\v -> UpdateField param.name (\p -> { p | kind = Types.paramKindFrom v }))
+        ]
+        (List.map (kindOption param.kind) [ Types.ParamText, Types.ParamDate, Types.ParamNumber ])
+
+
+kindOption : Types.ParamKind -> Types.ParamKind -> Html Msg
+kindOption current kind =
+    option [ value (Types.paramKindToString kind), Attr.selected (kind == current) ]
+        [ text
+            (case kind of
+                Types.ParamText ->
+                    "Text"
+
+                Types.ParamDate ->
+                    "Date"
+
+                Types.ParamNumber ->
+                    "Number"
+            )
+        ]
+
+
+{-| The settings that only make sense for one type of field.
+-}
+kindFields : Types.ParamDef -> Html Msg
+kindFields param =
+    case param.kind of
+        Types.ParamText ->
+            text ""
+
+        Types.ParamDate ->
+            div [ class "field-settings" ]
+                [ setting "Format"
+                    [ input
+                        [ class "input mono"
+                        , value param.format
+                        , Attr.placeholder "%Y-%m-%d"
+                        , title "%Y year, %m month, %d day, %b Jan, %B January, %H:%M:%S time, %% a literal percent."
+                        , onInput (\v -> UpdateField param.name (\p -> { p | format = v }))
+                        ]
+                        []
+                    ]
+                , setting "Offset (days)"
+                    [ input
+                        [ class "input input-number numeric"
+                        , type_ "number"
+                        , value (String.fromInt param.offsetDays)
+                        , title "Added to today. An expiry date a year out is 365."
+                        , onInput (\v -> UpdateField param.name (\p -> { p | offsetDays = Maybe.withDefault p.offsetDays (String.toInt v) }))
+                        ]
+                        []
+                    ]
+                ]
+
+        Types.ParamNumber ->
+            div [ class "field-settings" ]
+                [ setting "Digits"
+                    [ input
+                        [ class "input input-number numeric"
+                        , type_ "number"
+                        , Attr.min "0"
+                        , value (String.fromInt param.digits)
+                        , title "Pad with leading zeroes to at least this many digits, counting the whole part only."
+                        , onInput (\v -> UpdateField param.name (\p -> { p | digits = max 0 (Maybe.withDefault p.digits (String.toInt v)) }))
+                        ]
+                        []
+                    ]
+                , setting "Decimals"
+                    [ input
+                        [ class "input input-number numeric"
+                        , type_ "number"
+                        , Attr.min "0"
+                        , value (String.fromInt param.decimals)
+                        , onInput (\v -> UpdateField param.name (\p -> { p | decimals = max 0 (Maybe.withDefault p.decimals (String.toInt v)) }))
+                        ]
+                        []
+                    ]
+                ]
+
+
+setting : String -> List (Html Msg) -> Html Msg
+setting name controls =
+    div [ class "field-setting" ]
+        (label [ class "panel-label" ] [ text name ] :: controls)
 
 
 {-| Slots the label uses but has not declared.
@@ -136,7 +257,7 @@ destination model editor =
             Api.withDefault [] model.printers
 
         found =
-            Api.withDefault [] editor.devices
+            Api.withDefault [] model.devices
     in
     div [ class "panel-section" ]
         [ sectionTitle "Destination" Nothing
@@ -240,7 +361,7 @@ chosen model editor =
             Api.withDefault [] model.printers
 
         found =
-            Api.withDefault [] editor.devices
+            Api.withDefault [] model.devices
 
         storedByID id =
             configured

@@ -478,9 +478,23 @@
     color: var(--text);
 }
 
-.object-eye .icon {
+.object-eye .icon,
+.object-delete .icon {
     height: 15px;
     width: 15px;
+}
+
+.object-delete {
+    background: none;
+    border: none;
+    color: var(--text-faint);
+    cursor: pointer;
+    display: flex;
+    padding: 0;
+}
+
+.object-delete:hover {
+    color: var(--danger);
 }
 
 /* A hidden object is still in the list and still selectable. It is dimmed
@@ -622,6 +636,51 @@
     stroke: var(--canvas-select);
     stroke-dasharray: none;
     stroke-width: 2;
+}
+
+/* The snap grid and the label's own guide lines. These sit on the label, so like
+ * every other mark drawn there they use the fixed canvas colours: the label is
+ * white in both themes.
+ *
+ * The dots are deliberately faint. They are a hint about where a drag will land,
+ * competing for attention with the artwork, and the artwork wins. */
+.grid-dot {
+    fill: var(--canvas-grid);
+}
+
+/* Faint at rest, forward while placing. The layer is over the artwork because
+ * the artwork is an opaque bitmap; fading it is what keeps it from reading as
+ * damage to the label. */
+.canvas-overlay .grid-dot,
+.canvas-overlay .guide-line {
+    opacity: 0.4;
+}
+
+.canvas-overlay.is-placing .grid-dot,
+.canvas-overlay.is-placing .guide-line {
+    opacity: 1;
+}
+
+.canvas-overlay .guide-active {
+    opacity: 1;
+}
+
+.guide-line {
+    stroke: var(--canvas-guide);
+    stroke-dasharray: 6 5;
+    stroke-opacity: 0.55;
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+}
+
+/* The guide a drag is actually sitting on. Solid and in the accent, because the
+ * difference from the pale version is the difference between "you could centre
+ * it here" and "it is centred". */
+.guide-active {
+    stroke: var(--canvas-select);
+    stroke-dasharray: none;
+    stroke-opacity: 1;
+    stroke-width: 1.5;
 }
 
 /* A light fill with a coloured border, so a handle reads as something to grab
@@ -808,8 +867,34 @@
 .field-card-head {
     align-items: center;
     display: flex;
+    gap: var(--gap);
     justify-content: space-between;
     margin-bottom: 6px;
+}
+
+.field-card-head .select {
+    width: auto;
+}
+
+/* The settings that belong to one type of field. Indented under the type that
+ * introduced them, so it is clear they came with it and will go with it. */
+.field-settings {
+    display: flex;
+    gap: var(--gap);
+    margin-bottom: 6px;
+}
+
+.field-setting {
+    flex: 1;
+    min-width: 0;
+}
+
+.field-default {
+    color: var(--text-faint);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .field-name {
@@ -888,6 +973,88 @@
     width: 1%;
 }
 
+/* Printers found on this machine, offered to the add form below. */
+.detected {
+    margin-top: 16px;
+}
+
+.detected .section-title {
+    justify-content: flex-start;
+    gap: 12px;
+}
+
+.link-button {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 9px;
+    font-weight: 400;
+    letter-spacing: 0.04em;
+    padding: 0;
+    text-decoration: underline;
+    text-transform: none;
+}
+
+.link-button:hover {
+    color: var(--text);
+}
+
+.device-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.device-row {
+    align-items: center;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    display: flex;
+    gap: 12px;
+    padding: 8px 10px 8px 14px;
+}
+
+.device-main {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.device-name {
+    font-size: 12px;
+    font-weight: 600;
+}
+
+/* The identifier that will be stored, shown before it is stored rather than
+ * after. It is the thing that has to survive a replug, so it is worth seeing. */
+.device-target {
+    color: var(--text-muted);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.device-warning {
+    background: var(--accent-wash);
+    border-radius: var(--radius-card);
+    color: var(--danger);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 7px;
+    white-space: nowrap;
+}
+
+.device-added {
+    color: var(--text-faint);
+    font-size: 11px;
+    font-weight: 600;
+}
+
 /* The add form is a row of fields ending in the button that submits it, so it
  * reads as one action rather than as a stack of unrelated boxes. */
 .inline-form {
@@ -921,6 +1088,206 @@
 
 .inline-form .input.mono {
     width: 220px;
+}
+
+/* THE PRINT SCREEN
+ *
+ * Filling a label in and sending it out. The preview takes the room because it
+ * is what is being checked; the panel beside it is the short list of decisions
+ * left to make.
+ */
+
+.run {
+    display: flex;
+    flex: 1;
+    gap: 24px;
+    min-height: 0;
+    overflow: auto;
+    padding: 24px;
+}
+
+.run-preview {
+    flex: 1;
+    min-width: 0;
+}
+
+.run-image {
+    background: #ffffff;
+    box-shadow: var(--shadow-md);
+    display: block;
+    image-rendering: pixelated;
+    margin-top: var(--gap);
+    max-width: 100%;
+}
+
+.run-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    flex: 0 0 360px;
+    padding: 16px;
+}
+
+.run-section {
+    margin-bottom: 18px;
+}
+
+.run-copies {
+    margin-top: var(--gap);
+    width: 110px;
+}
+
+/* Whether the roll in the machine is the one this label was drawn for. The
+ * wrong-stock case is the only thing in the application that stops an action,
+ * because it is the only one that wastes a physical thing. */
+.run-check {
+    border-radius: var(--radius-card);
+    font-size: 12px;
+    margin-bottom: 16px;
+    padding: 10px 12px;
+}
+
+.run-check.is-ok {
+    background: var(--surface-sunken);
+    color: var(--text-muted);
+}
+
+.run-check.is-wrong {
+    background: var(--accent-wash);
+    color: var(--danger);
+    font-weight: 600;
+}
+
+.run-note {
+    color: var(--text-muted);
+    font-size: 11px;
+}
+
+.document-title {
+    font-size: 15px;
+    font-weight: 700;
+}
+
+/* THE MODAL
+ *
+ * One thing uses one: configuring a printer. A printer is a physical object
+ * whose settings have to match how it is actually set up, and getting one wrong
+ * wastes labels rather than pixels. That is worth blocking for. Nothing that
+ * merely reports — a save, a notice — gets one.
+ */
+
+.modal-scrim {
+    align-items: center;
+    background: color-mix(in srgb, #201e1d 42%, transparent);
+    display: flex;
+    inset: 0;
+    justify-content: center;
+    padding: 24px;
+    position: fixed;
+    z-index: 100;
+}
+
+.modal {
+    background: var(--surface);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-lg);
+    display: flex;
+    flex-direction: column;
+    max-height: 100%;
+    width: 460px;
+}
+
+.modal-head {
+    align-items: center;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    padding: 14px 16px;
+}
+
+.modal-title {
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.modal-close {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 20px;
+    line-height: 1;
+    padding: 0 4px;
+}
+
+.modal-close:hover {
+    color: var(--text);
+}
+
+.modal-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow-y: auto;
+    padding: 16px;
+}
+
+.modal-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.modal-row {
+    display: flex;
+    gap: var(--gap);
+}
+
+.modal-row > * {
+    flex: 1;
+}
+
+.modal-field .hint {
+    margin-top: 4px;
+}
+
+/* Defining a roll without leaving the printer that is loaded with it. */
+.modal-substep {
+    background: var(--bg);
+    border-radius: var(--radius-card);
+    margin-top: 4px;
+    padding: 12px;
+}
+
+.modal-substep .inline-form {
+    border-top: none;
+    margin-top: 0;
+    padding-top: 0;
+}
+
+.modal-substep .inline-form .input,
+.modal-substep .inline-form .select {
+    width: 110px;
+}
+
+.modal-foot {
+    border-top: 1px solid var(--border);
+    display: flex;
+    gap: var(--gap);
+    justify-content: flex-end;
+    padding: 12px 16px;
+}
+
+.clickable-row {
+    cursor: pointer;
+}
+
+.clickable-row:hover {
+    background: var(--bg);
+}
+
+.unset {
+    color: var(--text-faint);
 }
 
 /* THE NOTICE

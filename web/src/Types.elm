@@ -16,6 +16,10 @@ module Types exposing
     , Object
     , ObjectId
     , ParamDef
+    , ParamKind(..)
+    , newParam
+    , paramKindFrom
+    , paramKindToString
     , Printer
     , QrData
     , Props(..)
@@ -52,6 +56,8 @@ module Types exposing
     , rotationFromInt
     , rotationToInt
     , slotsIn
+    , previewValues
+    , missingValues
     , hasSlot
     , imageFitToString
     , swapsAxes
@@ -67,6 +73,7 @@ cannot be represented and no validation is needed.
 
 -}
 
+import Dict exposing (Dict)
 import Json.Decode as D
 import Json.Encode as E
 
@@ -754,6 +761,77 @@ slotsIn label =
         |> dedupe
 
 
+{-| What to show for each field when drawing a preview.
+
+A field with nothing in it falls back to its declared default, and then to its
+own name. Emptiness is not a harmless placeholder: a barcode whose entire value
+is one field encodes to nothing, and nothing is not a barcode, so the renderer
+rejects it and the whole label — every other object included — fails to draw.
+Standing the name in keeps the label drawable, and reads as a placeholder rather
+than as a value, which an empty box does not.
+
+Only for previews. A print sends the real values, and refuses when one is
+missing, because a placeholder on paper is worse than a label that did not
+print.
+
+-}
+previewValues : Label -> Dict String String -> Dict String String
+previewValues label supplied =
+    slotsIn label
+        |> List.map (\name -> ( name, firstNonBlank [ Dict.get name supplied, declaredDefault label name, Just name ] name ))
+        |> Dict.fromList
+
+
+{-| Fields that have to be filled in before this label can be printed.
+
+A date is never among them: it is resolved from the clock, so there is nothing
+for anyone to supply. Anything carrying a default is not either — that is what a
+default is for.
+
+-}
+missingValues : Label -> Dict String String -> List String
+missingValues label supplied =
+    slotsIn label
+        |> List.filter
+            (\name ->
+                case paramNamed label name of
+                    Just param ->
+                        param.kind /= ParamDate && blank (Dict.get name supplied) && param.default == ""
+
+                    Nothing ->
+                        blank (Dict.get name supplied)
+            )
+
+
+paramNamed : Label -> String -> Maybe ParamDef
+paramNamed label name =
+    label.params |> List.filter (\p -> p.name == name) |> List.head
+
+
+declaredDefault : Label -> String -> Maybe String
+declaredDefault label name =
+    paramNamed label name |> Maybe.map .default
+
+
+blank : Maybe String -> Bool
+blank value =
+    String.trim (Maybe.withDefault "" value) == ""
+
+
+firstNonBlank : List (Maybe String) -> String -> String
+firstNonBlank candidates fallback =
+    case candidates of
+        first :: rest ->
+            if blank first then
+                firstNonBlank rest fallback
+
+            else
+                Maybe.withDefault fallback first
+
+        [] ->
+            fallback
+
+
 {-| Whether this object's content carries a {{slot}}.
 -}
 hasSlot : Object -> Bool
@@ -860,7 +938,70 @@ dedupe names =
 type alias ParamDef =
     { name : String
     , label : String
+
+    -- What the field resolves to when nothing is supplied. A date ignores it:
+    -- a date is always what the clock says.
     , default : String
+    , kind : ParamKind
+    , format : String
+    , offsetDays : Int
+
+    -- Leading zeroes and decimal places for a number. A serial that is
+    -- sometimes seven and sometimes eight characters long makes a ragged label
+    -- and a barcode that changes width between prints.
+    , digits : Int
+    , decimals : Int
+    }
+
+
+{-| How a field's value becomes text on the label.
+
+Text is the default because a label saved before field types existed has to read
+back as a label full of text fields.
+
+-}
+type ParamKind
+    = ParamText
+    | ParamDate
+    | ParamNumber
+
+
+paramKindToString : ParamKind -> String
+paramKindToString kind =
+    case kind of
+        ParamDate ->
+            "date"
+
+        ParamNumber ->
+            "number"
+
+        ParamText ->
+            ""
+
+
+paramKindFrom : String -> ParamKind
+paramKindFrom name =
+    case name of
+        "date" ->
+            ParamDate
+
+        "number" ->
+            ParamNumber
+
+        _ ->
+            ParamText
+
+
+newParam : String -> ParamDef
+newParam name =
+    { name = name
+    , label = ""
+    , default = ""
+    , kind = ParamText
+    , format = "%Y-%m-%d"
+    , offsetDays = 0
+    , digits = 0
+    , decimals = 0
     }
 
 
@@ -928,6 +1069,11 @@ type alias Printer =
     , density : Int
     , speed : Int
     , rotate180 : Bool
+
+    -- The stock loaded in this printer. Empty means nobody has said, which is
+    -- different from saying there is none: a mismatch is worth warning about
+    -- and an unknown is not.
+    , mediaId : String
     }
 
 
@@ -953,10 +1099,15 @@ decodeLabel =
 
 decodeParam : D.Decoder ParamDef
 decodeParam =
-    D.map3 ParamDef
+    D.map8 ParamDef
         (D.field "name" D.string)
         (optional "label" D.string "")
         (optional "default" D.string "")
+        (D.map paramKindFrom (optional "kind" D.string ""))
+        (optional "format" D.string "%Y-%m-%d")
+        (optional "offsetDays" D.int 0)
+        (optional "digits" D.int 0)
+        (optional "decimals" D.int 0)
 
 
 decodeObject : D.Decoder Object
@@ -1220,7 +1371,7 @@ decodeMedia =
 
 decodePrinter : D.Decoder Printer
 decodePrinter =
-    D.map7 Printer
+    D.map8 Printer
         (D.field "id" D.string)
         (D.field "name" D.string)
         (D.field "transport" D.string)
@@ -1228,6 +1379,7 @@ decodePrinter =
         (optional "density" D.int 0)
         (optional "speed" D.int 0)
         (optional "rotate180" D.bool False)
+        (optional "mediaId" D.string "")
 
 
 {-| A field that may be absent or null, with a fallback.
@@ -1269,6 +1421,11 @@ encodeParam param =
         [ ( "name", E.string param.name )
         , ( "label", E.string param.label )
         , ( "default", E.string param.default )
+        , ( "kind", E.string (paramKindToString param.kind) )
+        , ( "format", E.string param.format )
+        , ( "offsetDays", E.int param.offsetDays )
+        , ( "digits", E.int param.digits )
+        , ( "decimals", E.int param.decimals )
         ]
 
 
@@ -1467,4 +1624,5 @@ encodePrinter printer =
         , ( "density", E.int printer.density )
         , ( "speed", E.int printer.speed )
         , ( "rotate180", E.bool printer.rotate180 )
+        , ( "mediaId", E.string printer.mediaId )
         ]

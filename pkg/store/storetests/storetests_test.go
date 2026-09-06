@@ -68,6 +68,7 @@ func testPrinter(id string) model.Printer {
 	return model.Printer{
 		ID: id, Name: "XP-420B", Transport: "null://",
 		DPI: model.DefaultDPI, Density: 8, Speed: 4,
+		MediaID: "m1",
 	}
 }
 
@@ -442,6 +443,11 @@ func TestPrinterRoundTrip(t *testing.T) {
 	}
 	if got.Transport != "null://" || got.Density != 8 || got.Speed != 4 {
 		t.Errorf("printer did not round-trip: %+v", got)
+	}
+	// The loaded stock is what a mismatch is checked against, so losing it
+	// would silently turn the check off rather than fail visibly.
+	if got.MediaID != "m1" {
+		t.Errorf("MediaID = %q, want the loaded stock to round-trip", got.MediaID)
 	}
 
 	printers, err := s.ListPrinters(ctx)

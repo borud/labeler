@@ -171,6 +171,13 @@ row editor object =
               else
                 Icons.eye
             ]
+        , button
+            [ class "object-delete"
+            , stopPropagationOn "click" (D.succeed ( DeleteObject object.id, True ))
+            , title "Delete"
+            , Attr.attribute "aria-label" ("Delete " ++ describe object)
+            ]
+            [ Icons.delete ]
         ]
 
 

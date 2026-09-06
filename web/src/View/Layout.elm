@@ -11,6 +11,7 @@ import Model exposing (Model, NoticeKind(..), Page(..))
 import Update exposing (Msg(..))
 import View.Pages.Browse as Browse
 import View.Pages.Editor as EditorPage
+import View.Pages.Print as PrintPage
 import View.Pages.Settings as SettingsPage
 
 
@@ -24,6 +25,9 @@ view model =
 
             Editing editor ->
                 EditorPage.view model editor
+
+            Printing run ->
+                PrintPage.view model run
 
             Settings forms ->
                 SettingsPage.view model forms

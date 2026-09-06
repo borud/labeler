@@ -12,6 +12,7 @@ module Api exposing
     , deleteMedia
     , deletePrinter
     , deviceName
+    , deviceTarget
     , discoverPrinters
     , errorToString
     , fromResult
@@ -25,6 +26,7 @@ module Api exposing
     , printLabel
     , saveLabel
     , tsplUrl
+    , updatePrinter
     , withDefault
     )
 
@@ -168,6 +170,14 @@ createPrinter printer toMsg =
         }
 
 
+updatePrinter : Printer -> (Result Http.Error Printer -> msg) -> Cmd msg
+updatePrinter printer toMsg =
+    request "PUT"
+        (Url.absolute [ "api", "printers", printer.id ] [])
+        (Http.jsonBody (Types.encodePrinter printer))
+        (Http.expectJson toMsg Types.decodePrinter)
+
+
 deletePrinter : String -> (Result Http.Error () -> msg) -> Cmd msg
 deletePrinter id toMsg =
     request "DELETE" (Url.absolute [ "api", "printers", id ] []) Http.emptyBody (Http.expectWhatever toMsg)
@@ -208,6 +218,23 @@ deviceName device =
 
     else
         device.target
+
+
+{-| What to store so this printer can be found again.
+
+The target, which for a USB printer reads `usb:vendor:product/serial` and so
+names the individual unit rather than the socket it is in — moving it to another
+port does not change it. A stored printer's transport must be a URL with a
+scheme, which the bare identifier is not, and this is a URL.
+
+A printer that reports no serial number gets a target without one. That names
+the model, so two of the same model cannot be told apart; the settings page says
+so where it offers them.
+
+-}
+deviceTarget : Device -> String
+deviceTarget device =
+    device.target
 
 
 discoverPrinters : (Result Http.Error (List Device) -> msg) -> Cmd msg

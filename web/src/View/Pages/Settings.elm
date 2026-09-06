@@ -3,10 +3,11 @@ module View.Pages.Settings exposing (view)
 {-| Label stock and printer configuration.
 -}
 
-import Api exposing (RemoteData(..))
+import Api exposing (Device, RemoteData(..))
 import Html exposing (Html, a, button, div, form, h1, h2, input, label, li, option, p, select, span, table, tbody, td, text, th, thead, tr, ul)
 import Html.Attributes as Attr exposing (class, href, placeholder, type_, value)
-import Html.Events exposing (onCheck, onClick, onInput, onSubmit)
+import Html.Events exposing (custom, onCheck, onClick, onInput, onSubmit, stopPropagationOn)
+import Json.Decode as D
 import Model exposing (Forms, Model)
 import Types exposing (Media, MediaKind(..), Printer)
 import Update exposing (Msg(..))
@@ -25,11 +26,205 @@ view model forms =
                 , mediaForm forms
                 ]
             , section "Printers"
-                [ Remote.view model.printers printerTable
-                , printerForm forms
+                [ Remote.view model.printers (printerTable model)
+                , detected model
+                , printerForm model forms
                 ]
             ]
+        , printerModal model forms
         ]
+
+
+
+
+-- THE PRINTER MODAL
+--
+-- A printer is a physical thing with settings that have to match how it is set
+-- up, and getting one wrong wastes labels rather than pixels. That is worth
+-- blocking for, which is what a modal is for. Nothing else in this application
+-- uses one.
+
+
+printerModal : Model -> Forms -> Html Msg
+printerModal model forms =
+    case forms.editing of
+        Nothing ->
+            text ""
+
+        Just draft ->
+            div [ class "modal-scrim", onClick CloseModal ]
+                [ div
+                    -- The scrim dismisses; the sheet on top of it must not, or
+                    -- every click inside the form would close the form.
+                    [ class "modal", stopPropagationOn "click" (D.succeed ( NoOp, True )) ]
+                    [ div [ class "modal-head" ]
+                        [ div [ class "modal-title" ] [ text draft.name ]
+                        , button [ class "modal-close", onClick CloseModal, Attr.attribute "aria-label" "Close" ]
+                            [ text "×" ]
+                        ]
+                    , div [ class "modal-body" ]
+                        [ modalField "Name"
+                            [ input
+                                [ class "input"
+                                , value draft.name
+                                , onInput (\v -> SetDraft (\d -> { d | name = v }))
+                                ]
+                                []
+                            ]
+                        , modalField "Transport"
+                            [ input
+                                [ class "input mono"
+                                , value draft.transport
+                                , onInput (\v -> SetDraft (\d -> { d | transport = v }))
+                                ]
+                                []
+                            ]
+                        , loadedStock model draft
+                        , div [ class "modal-row" ]
+                            [ modalField "Heat (0–15)"
+                                [ input
+                                    [ class "input numeric"
+                                    , type_ "number"
+                                    , Attr.min "0"
+                                    , Attr.max "15"
+                                    , value draft.density
+                                    , onInput (\v -> SetDraft (\d -> { d | density = v }))
+                                    ]
+                                    []
+                                ]
+                            , modalField "Speed (ips)"
+                                [ input
+                                    [ class "input numeric"
+                                    , type_ "number"
+                                    , Attr.min "1"
+                                    , value draft.speed
+                                    , onInput (\v -> SetDraft (\d -> { d | speed = v }))
+                                    ]
+                                    []
+                                ]
+                            ]
+                        , modalField "Orientation"
+                            [ label [ class "checkbox" ]
+                                [ input
+                                    [ type_ "checkbox"
+                                    , Attr.checked draft.rotate180
+                                    , onCheck (\v -> SetDraft (\d -> { d | rotate180 = v }))
+                                    ]
+                                    []
+                                , span [] [ text "Rotate 180°" ]
+                                ]
+                            , p [ class "hint" ]
+                                [ text "Swaps which edge of the label leaves the printer first. Neither is more correct; it depends on how the printer is set up." ]
+                            ]
+                        ]
+                    , div [ class "modal-foot" ]
+                        [ button [ class "button", onClick CloseModal ] [ text "Cancel" ]
+                        , button
+                            [ class "button button-primary"
+                            , onClick SavePrinter
+                            , Attr.disabled draft.saving
+                            ]
+                            [ text
+                                (if draft.saving then
+                                    "Saving…"
+
+                                 else
+                                    "Save"
+                                )
+                            ]
+                        ]
+                    ]
+                ]
+
+
+{-| Which roll is in the machine.
+
+Everything about a job depends on it — the size of a new label, whether an
+existing one fits, how the printer finds the gap — and the answer is only ever
+known by someone standing next to the printer. So it is asked here, and the
+stock can be defined here too: sending someone to another part of the page to
+define a roll and back again to select it is three navigations to answer one
+question.
+
+-}
+loadedStock : Model -> Model.PrinterDraft -> Html Msg
+loadedStock model draft =
+    let
+        stock =
+            Api.withDefault [] model.media
+    in
+    div [ class "modal-field" ]
+        [ label [ class "panel-label" ] [ text "Loaded with" ]
+        , if draft.addingMedia then
+            text ""
+
+          else
+            div [ class "modal-row" ]
+                [ select
+                    [ class "select"
+                    , Attr.attribute "aria-label" "Loaded stock"
+                    , onInput
+                        (\v ->
+                            if v == addStockValue then
+                                SetDraft (\d -> { d | addingMedia = True })
+
+                            else
+                                SetDraft (\d -> { d | mediaId = v })
+                        )
+                    ]
+                    (option [ value "", Attr.selected (draft.mediaId == "") ] [ text "Not set" ]
+                        :: List.map (stockOption draft.mediaId) stock
+                        ++ [ option [ value addStockValue ] [ text "Add stock…" ] ]
+                    )
+                ]
+        , if draft.addingMedia then
+            newStock model
+
+          else
+            text ""
+        ]
+
+
+dimensions : Media -> String
+dimensions media =
+    String.fromFloat media.widthMm ++ " × " ++ String.fromFloat media.heightMm ++ " mm"
+
+
+addStockValue : String
+addStockValue =
+    "\u{0000}add"
+
+
+stockOption : String -> Media -> Html Msg
+stockOption current media =
+    option [ value media.id, Attr.selected (media.id == current) ]
+        [ text (media.name ++ " — " ++ dimensions media) ]
+
+
+{-| Defining a roll from inside the modal.
+
+This is the same form as the one on the page, bound to the same fields, so there
+is one definition of what a stock is. When it is submitted the new stock becomes
+this printer's, which is the only reason anyone opened it from here.
+
+-}
+newStock : Model -> Html Msg
+newStock model =
+    div [ class "modal-substep" ]
+        [ div [ class "section-title" ] [ text "New stock" ]
+        , mediaForm (Maybe.withDefault Model.emptyForms (Model.formsOf model))
+        , button
+            [ class "link-button"
+            , onClick (SetDraft (\d -> { d | addingMedia = False }))
+            ]
+            [ text "Cancel and pick from the list" ]
+        ]
+
+
+modalField : String -> List (Html Msg) -> Html Msg
+modalField name controls =
+    div [ class "modal-field" ]
+        (label [ class "panel-label" ] [ text name ] :: controls)
 
 
 section : String -> List (Html Msg) -> Html Msg
@@ -168,8 +363,8 @@ mediaKindValue kind =
 -- PRINTERS
 
 
-printerTable : List Printer -> Html Msg
-printerTable printers =
+printerTable : Model -> List Printer -> Html Msg
+printerTable model printers =
     if List.isEmpty printers then
         p [ class "empty" ] [ text "No printers configured yet." ]
 
@@ -179,21 +374,26 @@ printerTable printers =
                 [ tr []
                     [ th [] [ text "Name" ]
                     , th [] [ text "Transport" ]
+                    , th [] [ text "Loaded with" ]
                     , th [] [ text "Heat" ]
                     , th [] [ text "Speed" ]
                     , th [] [ text "Rotated" ]
                     , th [] []
                     ]
                 ]
-            , tbody [] (List.map printerRow printers)
+            , tbody [] (List.map (printerRow model) printers)
             ]
 
 
-printerRow : Printer -> Html Msg
-printerRow printer =
-    tr []
+{-| The whole row opens the printer, because everything in it is editable and
+picking one cell to be the handle would be arbitrary.
+-}
+printerRow : Model -> Printer -> Html Msg
+printerRow model printer =
+    tr [ class "clickable-row", onClick (EditPrinter printer) ]
         [ td [] [ text printer.name ]
         , td [] [ span [ class "mono" ] [ text printer.transport ] ]
+        , td [] [ loadedWith model printer ]
         , td [ class "numeric" ] [ text (String.fromInt printer.density) ]
         , td [ class "numeric" ] [ text (String.fromInt printer.speed) ]
         , td []
@@ -206,12 +406,130 @@ printerRow printer =
                 )
             ]
         , td [ class "row-actions" ]
-            [ button [ class "button button-danger", onClick (RemovePrinter printer.id) ] [ text "Remove" ] ]
+            [ button
+                [ class "button button-danger"
+                , stopPropagationOn "click" (D.succeed ( RemovePrinter printer.id, True ))
+                ]
+                [ text "Remove" ]
+            ]
         ]
 
 
-printerForm : Forms -> Html Msg
-printerForm forms =
+{-| What stock this printer is loaded with.
+
+Unknown is a real state and is shown as one. A printer nobody has told us about
+is not a printer loaded with nothing, and pretending otherwise would put a
+warning on every job.
+
+-}
+loadedWith : Model -> Printer -> Html Msg
+loadedWith model printer =
+    case mediaNamed model printer.mediaId of
+        Just media ->
+            text media.name
+
+        Nothing ->
+            span [ class "unset" ] [ text "not set" ]
+
+
+mediaNamed : Model -> String -> Maybe Media
+mediaNamed model id =
+    Api.withDefault [] model.media
+        |> List.filter (\m -> m.id == id)
+        |> List.head
+
+
+{-| Printers plugged into this machine.
+
+Adding one by hand means writing out a transport URL, which nobody knows from
+memory and which is easy to get subtly wrong. The server can already see what is
+attached — the editor's print panel has been using the same discovery all
+along — so the add form offers what it found and fills itself in.
+
+What gets stored is the printer's identifier rather than the port it is on
+today, so unplugging it and putting it in another socket does not orphan the
+configuration.
+
+-}
+detected : Model -> Html Msg
+detected model =
+    div [ class "detected" ]
+        [ div [ class "section-title" ]
+            [ text "Attached now"
+            , button [ class "link-button", onClick ScanPrinters ] [ text "Scan again" ]
+            ]
+        , case model.devices of
+            Loading ->
+                p [ class "hint" ] [ text "Looking…" ]
+
+            Failure _ ->
+                p [ class "hint" ]
+                    [ text "Could not look for attached printers. Add one by transport below." ]
+
+            Success [] ->
+                p [ class "hint" ]
+                    [ text "Nothing attached, or this build cannot see USB printers. Add one by transport below." ]
+
+            Success devices ->
+                div [ class "device-list" ] (List.map (deviceRow model) devices)
+
+            NotAsked ->
+                text ""
+        ]
+
+
+deviceRow : Model -> Device -> Html Msg
+deviceRow model device =
+    let
+        target =
+            Api.deviceTarget device
+    in
+    div [ class "device-row" ]
+        [ div [ class "device-main" ]
+            [ span [ class "device-name" ] [ text (Api.deviceName device) ]
+            , span [ class "device-target mono" ] [ text target ]
+            ]
+        , unstableNote device
+        , if alreadyConfigured model target then
+            span [ class "device-added" ] [ text "Added" ]
+
+          else
+            button [ class "button", onClick (UseDevice device) ] [ text "Use this" ]
+        ]
+
+
+{-| An identifier that names the model rather than the unit.
+
+With one printer of a kind it works and survives replugging, which is what makes
+it worth storing anyway. With two it would find whichever the driver enumerates
+first, and that is worth saying before someone configures both.
+
+-}
+unstableNote : Device -> Html Msg
+unstableNote device =
+    if device.stable then
+        text ""
+
+    else
+        span
+            [ class "device-warning"
+            , Attr.title "This printer reports no serial number, so the identifier names its model. Two of the same model cannot be told apart."
+            ]
+            [ text "no serial" ]
+
+
+alreadyConfigured : Model -> String -> Bool
+alreadyConfigured model target =
+    Api.withDefault [] model.printers
+        |> List.any (\p -> p.transport == target)
+
+
+printerForm : Model -> Forms -> Html Msg
+printerForm model forms =
+    let
+        stock =
+            Api.withDefault [] model.media
+    in
     div []
         [ form [ class "inline-form", onSubmit SubmitPrinter ]
             [ field "Name"
@@ -248,6 +566,16 @@ printerForm forms =
                     , onInput (\v -> SetForm (\f -> { f | printerSpeed = v }))
                     ]
                     []
+                ]
+            , field "Loaded with"
+                [ select
+                    [ class "select"
+                    , Attr.attribute "aria-label" "Loaded stock"
+                    , onInput (\v -> SetForm (\f -> { f | printerMediaId = v }))
+                    ]
+                    (option [ value "" ] [ text "Not set" ]
+                        :: List.map (stockOption forms.printerMediaId) stock
+                    )
                 ]
             , field "Orientation"
                 [ label [ class "checkbox" ]

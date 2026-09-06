@@ -42,6 +42,12 @@ type Msg
       -- browsing
     | OpenLabel String
     | GotLabel (Result Http.Error Label)
+    | OpenPrint String
+    | GotLabelForPrint (Result Http.Error Label)
+    | SetPrintValue String String
+    | SetPrintDestination String
+    | SetPrintCopies String
+    | RunPrint
     | CloseEditor
     | CreateLabel String
     | LabelCreated (Result Http.Error Label)
@@ -91,6 +97,8 @@ type Msg
     | SetTemplate Bool
     | SetPreviewParam String String
     | DeclareSlots
+    | UpdateField String (Types.ParamDef -> Types.ParamDef)
+    | DeleteObject ObjectId
       -- settings
     | SetForm (Model.Forms -> Model.Forms)
     | SubmitMedia
@@ -99,10 +107,17 @@ type Msg
     | SubmitPrinter
     | PrinterCreated (Result Http.Error Printer)
     | RemovePrinter String
+    | EditPrinter Printer
+    | CloseModal
+    | SetDraft (Model.PrinterDraft -> Model.PrinterDraft)
+    | SavePrinter
+    | PrinterSaved (Result Http.Error Printer)
     | SettingsChanged (Result Http.Error ())
       -- printing
     | SelectDestination String
     | GotDevices (Result Http.Error (List Api.Device))
+    | ScanPrinters
+    | UseDevice Api.Device
     | SetCopies String
     | Print
     | Printed (Result Http.Error ())
@@ -117,6 +132,7 @@ init _ url key =
             , labels = Loading
             , media = Loading
             , printers = Loading
+            , devices = NotAsked
             , fonts = Loading
             , page = Browsing
             , notice = Nothing
@@ -149,8 +165,26 @@ goTo route model =
             ( { model | page = Browsing }, Api.listLabels GotLabels )
 
         Route.Settings ->
-            ( { model | page = Settings Model.emptyForms }
-            , Cmd.batch [ Api.listMedia GotMedia, Api.listPrinters GotPrinters ]
+            ( { model | page = Settings Model.emptyForms, devices = Loading }
+            , Cmd.batch
+                [ Api.listMedia GotMedia
+                , Api.listPrinters GotPrinters
+
+                -- Look for attached printers on the way in, so the add form can
+                -- offer what is plugged in rather than asking someone to write
+                -- out a transport URL from memory.
+                , Api.discoverPrinters GotDevices
+                ]
+            )
+
+        Route.Print id ->
+            ( { model | devices = Loading }
+            , Cmd.batch
+                [ Api.getLabel id GotLabelForPrint
+                , Api.listPrinters GotPrinters
+                , Api.listMedia GotMedia
+                , Api.discoverPrinters GotDevices
+                ]
             )
 
         Route.Editor id ->
@@ -197,8 +231,45 @@ update msg model =
             ( model, Nav.pushUrl model.key (Route.toPath (Route.Editor id)) )
 
         GotLabel (Ok label) ->
-            requestRender { model | page = Editing (Model.newEditor label) }
+            requestRender { model | page = Editing (Model.newEditor label), devices = Loading }
                 |> withCmd (Api.discoverPrinters GotDevices)
+
+        OpenPrint id ->
+            ( model, Nav.pushUrl model.key (Route.toPath (Route.Print id)) )
+
+        GotLabelForPrint (Ok label) ->
+            ( { model | page = Printing (Model.newRun label) }, Cmd.none )
+
+        GotLabelForPrint (Err err) ->
+            ( problem model ("Could not open the label: " ++ Api.errorToString err), Cmd.none )
+
+        SetPrintValue name value ->
+            ( Model.mapRun (\run -> { run | values = Dict.insert name value run.values }) model, Cmd.none )
+
+        SetPrintDestination key ->
+            ( Model.mapRun (\run -> { run | destination = destinationFromKey key }) model, Cmd.none )
+
+        SetPrintCopies copies ->
+            ( Model.mapRun (\run -> { run | copies = copies }) model, Cmd.none )
+
+        RunPrint ->
+            case Model.runOf model of
+                Just run ->
+                    case run.destination of
+                        Just destination ->
+                            ( Model.mapRun (\r -> { r | printing = True }) model
+                            , Api.printLabel run.label.id
+                                destination
+                                (max 1 (Maybe.withDefault 1 (String.toInt run.copies)))
+                                run.values
+                                Printed
+                            )
+
+                        Nothing ->
+                            ( problem model "Choose a printer first.", Cmd.none )
+
+                Nothing ->
+                    ( model, Cmd.none )
 
         GotLabel (Err err) ->
             ( problem model ("Could not open the label: " ++ Api.errorToString err), Cmd.none )
@@ -258,7 +329,7 @@ update msg model =
                 ( Model.mapEditor
                     (addObject
                         (Image
-                            { data = dataUrl
+                            { data = base64Of dataUrl
                             , fit = Types.FitContain
 
                             -- Floyd-Steinberg by default: a photograph
@@ -441,11 +512,50 @@ update msg model =
                 Nothing ->
                     ( model, Cmd.none )
 
+        EditPrinter printer ->
+            ( Model.mapForms (\f -> { f | editing = Just (Model.draftOf printer) }) model, Cmd.none )
+
+        CloseModal ->
+            ( Model.mapForms (\f -> { f | editing = Nothing }) model, Cmd.none )
+
+        SetDraft f ->
+            ( Model.mapForms (\forms -> { forms | editing = Maybe.map f forms.editing }) model, Cmd.none )
+
+        SavePrinter ->
+            case Model.formsOf model |> Maybe.andThen .editing of
+                Just draft ->
+                    ( Model.mapForms (\f -> { f | editing = Maybe.map (\d -> { d | saving = True }) f.editing }) model
+                    , Api.updatePrinter (printerFromDraft draft) PrinterSaved
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        PrinterSaved (Ok _) ->
+            ( Model.mapForms (\f -> { f | editing = Nothing }) model |> info "Printer saved."
+            , Api.listPrinters GotPrinters
+            )
+
+        PrinterSaved (Err err) ->
+            ( problem
+                (Model.mapForms (\f -> { f | editing = Maybe.map (\d -> { d | saving = False }) f.editing }) model)
+                ("Could not save the printer: " ++ Api.errorToString err)
+            , Cmd.none
+            )
+
         SelectDestination key ->
             ( Model.mapEditor (\e -> { e | destination = destinationFromKey key }) model, Cmd.none )
 
         GotDevices result ->
-            ( Model.mapEditor (\e -> { e | devices = Api.fromResult result }) model, Cmd.none )
+            ( { model | devices = Api.fromResult result }, Cmd.none )
+
+        ScanPrinters ->
+            ( { model | devices = Loading }, Api.discoverPrinters GotDevices )
+
+        UseDevice device ->
+            ( Model.mapForms (\f -> { f | printerName = Api.deviceName device, printerTransport = Api.deviceTarget device }) model
+            , Cmd.none
+            )
 
         SetCopies copies ->
             ( Model.mapEditor (\e -> { e | copies = copies }) model, Cmd.none )
@@ -492,6 +602,33 @@ update msg model =
                     model
                 )
 
+        UpdateField name f ->
+            touched ( Model.mapEditor (mapParam name f) model, Cmd.none )
+
+        DeleteObject id ->
+            touched
+                ( Model.mapEditor
+                    (\e ->
+                        { e
+                            | label = mapObjects (List.filter (\o -> o.id /= id)) e.label
+                            , selected =
+                                if e.selected == Just id then
+                                    Nothing
+
+                                else
+                                    e.selected
+                            , editing =
+                                if e.editing == Just id then
+                                    Nothing
+
+                                else
+                                    e.editing
+                        }
+                    )
+                    model
+                , Cmd.none
+                )
+
         DeclareSlots ->
             touched ( Model.mapEditor declareSlots model, Cmd.none )
 
@@ -511,8 +648,29 @@ update msg model =
                 _ ->
                     ( model, Cmd.none )
 
-        MediaCreated (Ok _) ->
-            ( Model.mapForms (\f -> { f | mediaName = "", mediaWidth = "", mediaHeight = "" }) model
+        MediaCreated (Ok media) ->
+            -- Stock defined from inside the printer modal is selected there
+            -- straight away. Having to find it in the dropdown afterwards would
+            -- make defining it a detour rather than a step.
+            ( Model.mapForms
+                (\f ->
+                    { f
+                        | mediaName = ""
+                        , mediaWidth = ""
+                        , mediaHeight = ""
+                        , editing =
+                            Maybe.map
+                                (\draft ->
+                                    if draft.addingMedia then
+                                        { draft | mediaId = media.id, addingMedia = False }
+
+                                    else
+                                        draft
+                                )
+                                f.editing
+                    }
+                )
+                model
                 |> info "Stock added."
             , Api.listMedia GotMedia
             )
@@ -573,10 +731,13 @@ update msg model =
                     ( model, Cmd.none )
 
         Printed (Ok ()) ->
-            ( info "Sent to the printer." model, Cmd.none )
+            ( info "Sent to the printer." (Model.mapRun (\r -> { r | printing = False }) model), Cmd.none )
 
         Printed (Err err) ->
-            ( problem model ("Could not print: " ++ Api.errorToString err), Cmd.none )
+            ( problem (Model.mapRun (\r -> { r | printing = False }) model)
+                ("Could not print: " ++ Api.errorToString err)
+            , Cmd.none
+            )
 
         DismissNotice ->
             ( { model | notice = Nothing }, Cmd.none )
@@ -636,7 +797,7 @@ chosenDestination model editor =
             Just destination
 
         Nothing ->
-            case ( model.printers, editor.devices ) of
+            case ( model.printers, model.devices ) of
                 ( Success [ only ], _ ) ->
                     Just (Api.Configured only.id)
 
@@ -881,23 +1042,31 @@ continueDrag x y alt editor =
 
         Just drag ->
             let
-                moved =
+                ( moved, guides ) =
                     Model.applyDrag drag x y
                         |> snapping editor alt
             in
             { editor
                 | label = mapObjects (List.map (applyTo drag.objectId (always moved))) editor.label
                 , pointer = Just ( x, y )
+                , guides = guides
             }
 
 
-snapping : Editor -> Bool -> Object -> Object
+snapping : Editor -> Bool -> Object -> ( Object, Model.Guides )
 snapping editor alt object =
     if editor.snap && not alt then
-        Model.snapObject editor.gridMm editor.label.dpi object
+        let
+            snapped =
+                Model.snapObject editor.gridMm editor.label.dpi object
+        in
+        Model.snapToGuides editor.label.widthDots
+            editor.label.heightDots
+            (Model.boundsOf editor.sizes snapped)
+            snapped
 
     else
-        object
+        ( object, Model.noGuides )
 
 
 endDrag : Editor -> Editor
@@ -907,7 +1076,7 @@ endDrag editor =
             editor
 
         Just _ ->
-            { editor | drag = Nothing, dirty = True }
+            { editor | drag = Nothing, dirty = True, guides = Model.noGuides }
 
 
 
@@ -930,6 +1099,59 @@ keepFrom png frames =
 
 -- CONSTRUCTION
 
+
+
+{-| Change one field's declaration, declaring it if it was only ever typed.
+
+Giving a field a type is the moment it stops being a piece of text with braces
+around it and becomes something the label knows about, so that is the moment to
+record it. Requiring a separate "declare" press first would make choosing a type
+a two-step operation for no gain.
+
+-}
+mapParam : String -> (Types.ParamDef -> Types.ParamDef) -> Editor -> Editor
+mapParam name f editor =
+    let
+        label =
+            editor.label
+
+        existing =
+            List.filter (\p -> p.name == name) label.params
+
+        params =
+            if List.isEmpty existing then
+                label.params ++ [ f (Types.newParam name) ]
+
+            else
+                List.map
+                    (\p ->
+                        if p.name == name then
+                            f p
+
+                        else
+                            p
+                    )
+                    label.params
+    in
+    { editor | label = { label | params = params } }
+
+
+{-| The payload of a data URL.
+
+The browser hands back `data:image/png;base64,iVBOR…` and the server's field is
+a byte slice, which JSON carries as bare base64. Sending the whole URL fails to
+decode at the fourth character — "data" is not base64 — and takes the entire
+render down with it, so the image never appears and nothing says why.
+
+-}
+base64Of : String -> String
+base64Of dataUrl =
+    case String.split "," dataUrl of
+        _ :: rest ->
+            String.join "," rest
+
+        [] ->
+            dataUrl
 
 
 {-| An identifier no object in the label is using.
@@ -1067,7 +1289,8 @@ canvasViewportId =
     "canvas-viewport"
 
 
-{-| Arrow keys nudge the selection by one grid step, or five with Shift.
+{-| Arrow keys nudge the selection by one grid step, or five with Shift, and
+Delete or Backspace removes it.
 
 The listener is on the document because the canvas is a drawing surface with
 nothing focusable in it, so there is no element that would otherwise receive the
@@ -1081,7 +1304,7 @@ subscriptions model =
     case Model.editorOf model of
         Just editor ->
             if editor.editing == Nothing then
-                Browser.Events.onKeyDown arrowDecoder
+                Browser.Events.onKeyDown keyDecoder
 
             else
                 Sub.none
@@ -1090,8 +1313,8 @@ subscriptions model =
             Sub.none
 
 
-arrowDecoder : D.Decoder Msg
-arrowDecoder =
+keyDecoder : D.Decoder Msg
+keyDecoder =
     D.map3 (\key shift typing -> ( key, shift, typing ))
         (D.field "key" D.string)
         (D.field "shiftKey" D.bool)
@@ -1111,6 +1334,12 @@ arrowDecoder =
                                 1
                     in
                     case key of
+                        "Delete" ->
+                            D.succeed DeleteSelected
+
+                        "Backspace" ->
+                            D.succeed DeleteSelected
+
                         "ArrowLeft" ->
                             D.succeed (NudgeSelected -steps 0)
 
@@ -1124,8 +1353,28 @@ arrowDecoder =
                             D.succeed (NudgeSelected 0 steps)
 
                         _ ->
-                            D.fail "not an arrow"
+                            D.fail "not a key we act on"
             )
+
+
+{-| A draft back into a printer.
+
+A number left unparseable keeps the printer's current value rather than becoming
+zero: a heat of 0 prints nothing at all, and losing a digit while typing should
+not be able to do that silently.
+
+-}
+printerFromDraft : Model.PrinterDraft -> Printer
+printerFromDraft draft =
+    { id = draft.id
+    , name = String.trim draft.name
+    , transport = String.trim draft.transport
+    , dpi = 203
+    , density = clamp 0 15 (Maybe.withDefault 8 (String.toInt draft.density))
+    , speed = clamp 1 12 (Maybe.withDefault 4 (String.toInt draft.speed))
+    , rotate180 = draft.rotate180
+    , mediaId = draft.mediaId
+    }
 
 
 mapObjects : (List Object -> List Object) -> Label -> Label
@@ -1159,7 +1408,7 @@ declareSlots editor =
                 |> List.map
                     (\name ->
                         Dict.get name existing
-                            |> Maybe.withDefault { name = name, label = "", default = "" }
+                            |> Maybe.withDefault (Types.newParam name)
                     )
 
         label =
@@ -1223,6 +1472,7 @@ printerFromForm forms =
             , density = Maybe.withDefault 8 (String.toInt forms.printerDensity)
             , speed = Maybe.withDefault 4 (String.toInt forms.printerSpeed)
             , rotate180 = forms.printerRotate180
+            , mediaId = forms.printerMediaId
             }
 
 

@@ -152,11 +152,138 @@ the same units as the document and nothing has to be scaled by hand.
 overlay : Editor -> Svg Msg
 overlay editor =
     Svg.svg
-        [ SvgAttr.class "canvas-overlay"
+        [ SvgAttr.class
+            (if editor.drag == Nothing then
+                "canvas-overlay"
+
+             else
+                "canvas-overlay is-placing"
+            )
         , SvgAttr.viewBox ("0 0 " ++ String.fromInt editor.label.widthDots ++ " " ++ String.fromInt editor.label.heightDots)
         , SvgAttr.preserveAspectRatio "none"
         ]
-        (List.concatMap (objectDecoration editor) editor.label.objects)
+        (grid editor
+            ++ List.concatMap (objectDecoration editor) editor.label.objects
+            ++ activeGuides editor
+        )
+
+
+{-| The layer that says where things will land.
+
+Three weights, because they are three different promises. The dots are the grid
+a drag rounds onto. The pale lines are the label's own thirds and middle, which
+a centre snaps to when it comes near. The accent line only appears while a drag
+is actually sitting on one, which is the difference between "you could centre
+this here" and "this is centred".
+
+The whole layer sits on top of the artwork, because the artwork is an opaque
+white bitmap and there is no under to be on. So it stays faint until a drag
+starts and then comes forward: while something is being placed the grid is the
+information, and the rest of the time it is dots on somebody's label.
+
+The dots are one tiled pattern rather than a few thousand circles: a 50 by 40
+millimetre label at a one millimetre grid has two thousand of them, and drawing
+that many elements on every pointer move is felt.
+
+-}
+grid : Editor -> List (Svg Msg)
+grid editor =
+    if not editor.snap then
+        []
+
+    else
+        let
+            step =
+                max 1 (round (editor.gridMm * toFloat editor.label.dpi / 25.4))
+
+            label =
+                editor.label
+        in
+        [ Svg.defs []
+            [ Svg.pattern
+                [ SvgAttr.id gridPatternId
+                , SvgAttr.width (String.fromInt step)
+                , SvgAttr.height (String.fromInt step)
+                , SvgAttr.patternUnits "userSpaceOnUse"
+                ]
+                [ Svg.circle
+                    [ SvgAttr.class "grid-dot"
+                    , SvgAttr.cx "0"
+                    , SvgAttr.cy "0"
+                    , SvgAttr.r (String.fromFloat (gridDotRadius editor))
+                    ]
+                    []
+                ]
+            ]
+        , Svg.rect
+            [ SvgAttr.x "0"
+            , SvgAttr.y "0"
+            , SvgAttr.width (String.fromInt label.widthDots)
+            , SvgAttr.height (String.fromInt label.heightDots)
+            , SvgAttr.fill ("url(#" ++ gridPatternId ++ ")")
+            ]
+            []
+        ]
+            ++ List.map (guideLine "guide-line" Vertical label.heightDots) (Model.guidesAlong label.widthDots)
+            ++ List.map (guideLine "guide-line" Horizontal label.widthDots) (Model.guidesAlong label.heightDots)
+
+
+{-| A dot has to stay visible without becoming a blob.
+
+The overlay's coordinates are printer dots stretched to the zoom, so a fixed
+radius grows with the magnification. Dividing it back out keeps the dot about
+the same size on screen at every zoom, which is what makes the grid readable at
+2x and not a field of discs at 8x.
+
+-}
+gridDotRadius : Editor -> Float
+gridDotRadius editor =
+    max 0.35 (1.1 / toFloat editor.scale)
+
+
+gridPatternId : String
+gridPatternId =
+    "snap-grid"
+
+
+type Axis
+    = Vertical
+    | Horizontal
+
+
+guideLine : String -> Axis -> Int -> Int -> Svg Msg
+guideLine className axis extent at =
+    let
+        ( x1, y1, ( x2, y2 ) ) =
+            case axis of
+                Vertical ->
+                    ( at, 0, ( at, extent ) )
+
+                Horizontal ->
+                    ( 0, at, ( extent, at ) )
+    in
+    Svg.line
+        [ SvgAttr.class className
+        , SvgAttr.x1 (String.fromInt x1)
+        , SvgAttr.y1 (String.fromInt y1)
+        , SvgAttr.x2 (String.fromInt x2)
+        , SvgAttr.y2 (String.fromInt y2)
+        ]
+        []
+
+
+{-| The guide the drag is on right now, drawn over everything else.
+-}
+activeGuides : Editor -> List (Svg Msg)
+activeGuides editor =
+    let
+        label =
+            editor.label
+    in
+    List.filterMap identity
+        [ Maybe.map (guideLine "guide-line guide-active" Vertical label.heightDots) editor.guides.vertical
+        , Maybe.map (guideLine "guide-line guide-active" Horizontal label.widthDots) editor.guides.horizontal
+        ]
 
 
 objectDecoration : Editor -> Object -> List (Svg Msg)

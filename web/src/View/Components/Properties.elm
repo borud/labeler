@@ -292,14 +292,7 @@ textFields model editor object data =
                 )
             ]
         , field "Size"
-            [ input
-                [ class "input"
-                , type_ "number"
-                , step "0.5"
-                , value (String.fromFloat data.sizePt)
-                , onInput (\v -> set (\d -> { d | sizePt = Maybe.withDefault d.sizePt (String.toFloat v) }))
-                ]
-                []
+            [ pointSize data.sizePt (\n -> set (\d -> { d | sizePt = n }))
             , span [ class "unit" ] [ text "pt" ]
             , shrinkNotice editor object data
             ]
@@ -454,13 +447,13 @@ fitOption current fit =
         [ text
             (case fit of
                 Types.FitContain ->
-                    "Fit inside"
+                    "Fit inside, keep proportions"
 
                 Types.FitCover ->
-                    "Fill and crop"
+                    "Fill the box, crop the rest"
 
                 Types.FitStretch ->
-                    "Stretch"
+                    "Stretch to the box"
             )
         ]
 
@@ -527,6 +520,10 @@ barcodeFields model data =
                 (Api.withDefault [ "sans" ] model.fonts
                     |> List.map (\family -> option [ value family, Attr.selected (family == data.font) ] [ text family ])
                 )
+            ]
+        , field "Size"
+            [ pointSize data.sizePt (\n -> set (\d -> { d | sizePt = n }))
+            , span [ class "unit" ] [ text "pt" ]
             ]
         ]
     ]
@@ -805,6 +802,26 @@ micro name controls =
 field : String -> List (Html Msg) -> Html Msg
 field =
     micro
+
+
+{-| A type size in points, in half-point steps.
+
+Half steps in both directions, and a floor at the smallest size the renderer
+will try. Whole points are too coarse at 203 dpi, where a point is under three
+dots and one step changes the stroke weight visibly.
+
+-}
+pointSize : Float -> (Float -> Msg) -> Html Msg
+pointSize current toMsg =
+    input
+        [ class "input input-number numeric"
+        , type_ "number"
+        , step "0.5"
+        , Attr.min "4"
+        , value (String.fromFloat current)
+        , onInput (\v -> toMsg (Maybe.withDefault current (String.toFloat v)))
+        ]
+        []
 
 
 readOnly : String -> Html Msg

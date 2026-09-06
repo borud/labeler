@@ -41,6 +41,7 @@
     --canvas-guide: #9b9797;
     --canvas-handle-fill: #ffffff;
     --canvas-safe-margin: #c8c4c4;
+    --canvas-grid: #b9b5b5;
 
     --shadow-sm: 0 1px 2px color-mix(in srgb, #2d2b2b 14%, transparent);
     --shadow-md: 0 3px 10px color-mix(in srgb, #2d2b2b 16%, transparent);
@@ -395,33 +396,63 @@ p {
     color: var(--text-muted);
 }
 
-.label-list {
+/* The library. Cards, because a label is recognised by looking at it. */
+.label-grid {
     display: grid;
-    gap: var(--gap);
-    list-style: none;
-    margin: 0;
-    max-width: 720px;
-    padding: 0;
+    gap: 16px;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
 }
 
-.label-list-item {
-    align-items: center;
+.label-card {
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-card);
     display: flex;
-    gap: var(--gap);
-    padding: 12px 16px;
+    flex-direction: column;
+    overflow: hidden;
 }
 
-.label-list-main {
+/* The preview sits on the same grey the editor's canvas sits on, so a label
+ * with a white background is still visibly a label with edges. */
+.label-thumb {
+    align-items: center;
+    background: var(--zone-canvas);
     cursor: pointer;
+    display: flex;
+    height: 150px;
+    justify-content: center;
+    padding: 12px;
+}
+
+.label-thumb-image {
+    background: #ffffff;
+    box-shadow: var(--shadow-sm);
+    /* Nearest-neighbour here too. A thumbnail is where smoothing is most
+     * tempting and most misleading: it would show grey the printer cannot
+     * produce. */
+    image-rendering: pixelated;
+    max-height: 100%;
+    max-width: 100%;
+}
+
+.label-card-body {
     flex: 1;
-    min-width: 0;
+    padding: 12px 14px 10px;
+}
+
+.label-card-head {
+    align-items: baseline;
+    display: flex;
+    gap: var(--gap);
+    justify-content: space-between;
 }
 
 .label-name {
+    cursor: pointer;
     font-size: 15px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .label-meta {
@@ -430,8 +461,16 @@ p {
     margin: 2px 0 0;
 }
 
-.label-list-item .badge {
-    margin-left: var(--gap);
+.label-card-foot {
+    align-items: center;
+    border-top: 1px solid var(--border);
+    display: flex;
+    gap: var(--gap);
+    padding: 8px 10px 8px 12px;
+}
+
+.label-card-spacer {
+    flex: 1;
 }
 
 /* THE EDITOR'S ZONES

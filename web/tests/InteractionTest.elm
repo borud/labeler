@@ -49,6 +49,8 @@ suite =
         , viewRotation
         , snapping
         , nudging
+        , guides
+        , fieldValues
         ]
 
 
@@ -822,3 +824,158 @@ viewRotation =
                     (Model.boundsOf editor.sizes (textObject "t"))
                     (Model.boundsOf { editor | viewRotation = Rotate90 }.sizes (textObject "t"))
         ]
+
+
+{-| Snapping an object's centre onto the label's own middle and thirds.
+
+The label below is 300 by 120, so its vertical guides fall at 100, 150 and 200,
+and its horizontal ones at 40, 60 and 80.
+
+-}
+guides : Test
+guides =
+    describe "snapping to the label's guides"
+        [ test "pulls a nearly centred object onto the middle" <|
+            \_ ->
+                let
+                    -- Centre at 148, two dots left of the middle.
+                    near =
+                        box "a" 98 0 100 40
+                in
+                Model.snapToGuides 300 120 (Model.boundsOf Dict.empty near) near
+                    |> Tuple.first
+                    |> .x
+                    |> Expect.equal 100
+        , test "reports which guide it landed on" <|
+            \_ ->
+                let
+                    near =
+                        box "a" 98 38 100 40
+                in
+                Model.snapToGuides 300 120 (Model.boundsOf Dict.empty near) near
+                    |> Tuple.second
+                    |> Expect.equal { vertical = Just 150, horizontal = Just 60 }
+        , test "leaves something well clear of a guide alone" <|
+            \_ ->
+                let
+                    far =
+                        box "a" 10 4 40 20
+                in
+                Model.snapToGuides 300 120 (Model.boundsOf Dict.empty far) far
+                    |> Expect.equal ( far, Model.noGuides )
+        , test "takes the nearer of two guides" <|
+            \_ ->
+                let
+                    -- Centre at 102: within reach of the third at 100 and
+                    -- nothing else.
+                    near =
+                        box "a" 52 0 100 40
+                in
+                Model.snapToGuides 300 120 (Model.boundsOf Dict.empty near) near
+                    |> Tuple.second
+                    |> .vertical
+                    |> Expect.equal (Just 100)
+        , test "moves by the difference, so a drawn box that is not the declared box still centres" <|
+            -- A barcode's rendered width comes from its data, not from the
+            -- rectangle the user dragged, so assigning a position rather than
+            -- shifting one would centre the wrong rectangle.
+            \_ ->
+                let
+                    code =
+                        box "a" 90 0 20 40
+
+                    rendered =
+                        { x = 96, y = 0, w = 108, h = 40 }
+                in
+                Model.snapToGuides 300 120 rendered code
+                    |> Tuple.first
+                    |> .x
+                    -- centre is 150 already, so nothing moves
+                    |> Expect.equal 90
+        ]
+
+
+{-| What a preview stands in for a field, and what has to be filled before a
+label can actually be printed.
+-}
+fieldValues : Test
+fieldValues =
+    let
+        label =
+            { id = "l"
+            , name = "L"
+            , mediaId = "m"
+            , dpi = 203
+            , widthDots = 400
+            , heightDots = 200
+            , objects = [ textBox "a" "{{sku}} {{made}} {{note}}" ]
+            , isTemplate = True
+            , params =
+                [ { name = "made", label = "", default = "", kind = Types.ParamDate, format = "%Y-%m-%d", offsetDays = 0, digits = 0, decimals = 0 }
+                , { name = "note", label = "", default = "see box", kind = Types.ParamText, format = "", offsetDays = 0, digits = 0, decimals = 0 }
+                ]
+            }
+    in
+    describe "field values"
+        [ test "an empty field previews as its own name" <|
+            -- Not as nothing: a barcode whose whole value is one field encodes
+            -- to nothing, which the renderer rejects, taking every other object
+            -- on the label down with it.
+            \_ ->
+                Types.previewValues label Dict.empty
+                    |> Dict.get "sku"
+                    |> Expect.equal (Just "sku")
+        , test "a declared default beats the name" <|
+            \_ ->
+                Types.previewValues label Dict.empty
+                    |> Dict.get "note"
+                    |> Expect.equal (Just "see box")
+        , test "a supplied value beats both" <|
+            \_ ->
+                Types.previewValues label (Dict.fromList [ ( "note", "handle with care" ) ])
+                    |> Dict.get "note"
+                    |> Expect.equal (Just "handle with care")
+        , test "whitespace is not a value" <|
+            \_ ->
+                Types.previewValues label (Dict.fromList [ ( "sku", "   " ) ])
+                    |> Dict.get "sku"
+                    |> Expect.equal (Just "sku")
+        , test "only the field with nothing behind it is missing" <|
+            -- A date needs no value, and a field with a default already has one.
+            \_ ->
+                Types.missingValues label Dict.empty
+                    |> Expect.equal [ "sku" ]
+        , test "nothing is missing once it is filled in" <|
+            \_ ->
+                Types.missingValues label (Dict.fromList [ ( "sku", "AB-1" ) ])
+                    |> Expect.equal []
+        ]
+
+
+textBox : String -> String -> Object
+textBox id content =
+    { id = id
+    , name = ""
+    , x = 0
+    , y = 0
+    , w = 100
+    , h = 40
+    , rotation = Rotate0
+    , locked = False
+    , hidden = False
+    , props =
+        Text
+            { content = content
+            , font = "sans"
+            , sizePt = 10
+            , bold = False
+            , italic = False
+            , align = Types.AlignLeft
+            , valign = Types.VAlignTop
+            , lineSpacing = 0
+            , wrap = True
+            , fit = True
+            , invert = False
+            , smoothing = Types.NormalSmoothing
+            }
+    }

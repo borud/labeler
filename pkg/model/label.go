@@ -61,10 +61,40 @@ func (l Label) HeightMM() float64 { return DotsToMMAt(l.HeightDots, l.DPI) }
 // substitution uniform across text, barcode and QR payloads without needing a
 // separate binding table.
 type ParamDef struct {
-	Name    string `json:"name"`
-	Label   string `json:"label,omitempty"`
+	Name  string `json:"name"`
+	Label string `json:"label,omitempty"`
+	// Default is what the field resolves to when no value is supplied. For a
+	// date it is unused: a date is always what the clock says.
 	Default string `json:"default,omitempty"`
+	// Kind decides how the supplied value becomes printed text. Empty means
+	// text, so labels saved before field types existed keep working.
+	Kind ParamKind `json:"kind,omitempty"`
+	// Format is the strftime pattern for a date field. See Strftime.
+	Format string `json:"format,omitempty"`
+	// OffsetDays shifts a date field away from today, which is how an expiry
+	// date is expressed: the same label, printed a week later, expires a week
+	// later.
+	OffsetDays int `json:"offsetDays,omitempty"`
+	// Digits pads a number field with leading zeroes to at least this width,
+	// counting the integer part only. A serial that is sometimes 7 and
+	// sometimes 8 characters long makes a ragged label and a variable-width
+	// barcode.
+	Digits int `json:"digits,omitempty"`
+	// Decimals is how many places a number field is printed to. Zero prints an
+	// integer, which is what a serial number wants.
+	Decimals int `json:"decimals,omitempty"`
 }
+
+// ParamKind is how a field's value is turned into text.
+type ParamKind string
+
+// The field types. Text is the zero value so that a label saved before field
+// types existed reads back as a label full of text fields.
+const (
+	ParamText   ParamKind = ""
+	ParamDate   ParamKind = "date"
+	ParamNumber ParamKind = "number"
+)
 
 // ParamDefs is a label's parameter declarations, persisted as JSON alongside
 // the objects for the same reasons.

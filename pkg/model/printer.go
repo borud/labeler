@@ -22,7 +22,11 @@ type Printer struct {
 	// Rotate180 turns the artwork on the media, which also swaps which edge of
 	// the label leaves the printer first. Which one is wanted depends on how
 	// the printer is set up and on how labels are read coming off it.
-	Rotate180 bool     `db:"rotate_180" json:"rotate180"`
+	Rotate180 bool `db:"rotate_180" json:"rotate180"`
+	// MediaID is the stock currently loaded in the printer. Empty means nobody
+	// has said, which is different from saying it is loaded with nothing: the
+	// application warns on a mismatch and stays quiet when it does not know.
+	MediaID string `db:"media_id" json:"mediaId"`
 	CreatedAt UnixTime `db:"created_at" json:"createdAt"`
 	UpdatedAt UnixTime `db:"updated_at" json:"updatedAt"`
 }

@@ -1,6 +1,7 @@
 module Model exposing
     ( Bounds
     , Drag
+    , Guides
     , DragMode(..)
     , Editor
     , Forms
@@ -15,9 +16,14 @@ module Model exposing
     , applyDrag
     , beginDrag
     , boundsOf
+    , guidesAlong
+    , noGuides
     , cursorFor
     , editingText
     , editorOf
+    , formsOf
+    , PrinterDraft
+    , draftOf
     , emptyForms
     , handleAt
     , handlePositions
@@ -30,10 +36,15 @@ module Model exposing
     , mapForms
     , moveAbove
     , nudge
+    , Run
     , newEditor
+    , newRun
+    , runOf
+    , mapRun
     , previewValues
     , selectedObject
     , snapObject
+    , snapToGuides
     , textAt
     )
 
@@ -51,6 +62,11 @@ type alias Model =
     , labels : RemoteData (List Label)
     , media : RemoteData (List Media)
     , printers : RemoteData (List Printer)
+
+    -- Printers found on this machine right now, as opposed to the ones this
+    -- installation is configured to use. Both the editor and the settings page
+    -- want them, so they are discovered once and held here.
+    , devices : RemoteData (List Api.Device)
     , fonts : RemoteData (List String)
     , page : Page
     , notice : Maybe Notice
@@ -60,7 +76,34 @@ type alias Model =
 type Page
     = Browsing
     | Editing Editor
+    | Printing Run
     | Settings Forms
+
+
+{-| A label about to be printed.
+
+Separate from the editor because printing is a different job from designing: it
+fills the label's fields in rather than changing them, and it must not be able
+to alter the document on its way to the printer.
+
+-}
+type alias Run =
+    { label : Label
+    , values : Dict String String
+    , destination : Maybe Api.Destination
+    , copies : String
+    , printing : Bool
+    }
+
+
+newRun : Label -> Run
+newRun label =
+    { label = label
+    , values = defaultParams label
+    , destination = Nothing
+    , copies = "1"
+    , printing = False
+    }
 
 
 type NoticeKind
@@ -91,6 +134,50 @@ type alias Forms =
     , printerDensity : String
     , printerSpeed : String
     , printerRotate180 : Bool
+    , printerMediaId : String
+
+    -- The printer being edited in the modal, if any. It is a draft rather than
+    -- the stored printer: nothing is written until the user says so, so
+    -- dismissing the modal genuinely cancels.
+    , editing : Maybe PrinterDraft
+    }
+
+
+{-| Half-edited printer settings.
+
+Numbers are held as strings for the same reason the add form holds them that
+way: parsing on every keystroke fights the user as they clear a field to type a
+new value.
+
+-}
+type alias PrinterDraft =
+    { id : String
+    , name : String
+    , transport : String
+    , density : String
+    , speed : String
+    , rotate180 : Bool
+    , mediaId : String
+
+    -- Whether the stock this printer is loaded with is being defined here and
+    -- now. Sending someone to another screen to define a roll and back again to
+    -- select it is three navigations to answer one question.
+    , addingMedia : Bool
+    , saving : Bool
+    }
+
+
+draftOf : Printer -> PrinterDraft
+draftOf printer =
+    { id = printer.id
+    , name = printer.name
+    , transport = printer.transport
+    , density = String.fromInt printer.density
+    , speed = String.fromInt printer.speed
+    , rotate180 = printer.rotate180
+    , mediaId = printer.mediaId
+    , addingMedia = False
+    , saving = False
     }
 
 
@@ -106,6 +193,8 @@ emptyForms =
     , printerDensity = "8"
     , printerSpeed = "4"
     , printerRotate180 = False
+    , printerMediaId = ""
+    , editing = Nothing
     }
 
 
@@ -132,11 +221,15 @@ type alias Editor =
     , snap : Bool
     , gridMm : Float
     , pointer : Maybe ( Int, Int )
+
+    -- Which of the label's own guide lines the drag is currently sitting on.
+    -- Drawn while it holds, so a centred object is visibly centred rather than
+    -- centred by coincidence.
+    , guides : Guides
     , saving : Bool
     , dirty : Bool
     , previewParams : Dict String String
     , destination : Maybe Api.Destination
-    , devices : RemoteData (List Api.Device)
     , copies : String
 
     -- Rendering state. See requestRender in Update for how these interact.
@@ -194,11 +287,11 @@ newEditor label =
     , snap = True
     , gridMm = 1
     , pointer = Nothing
+    , guides = noGuides
     , saving = False
     , dirty = False
     , previewParams = defaultParams label
     , destination = Nothing
-    , devices = NotAsked
     , copies = "1"
     , frames = []
     , rendering = False
@@ -222,34 +315,40 @@ defaultParams label =
 
 
 {-| What the preview substitutes for each field.
-
-A field with nothing in it falls back to its own name. Emptiness is not a
-harmless placeholder here: a barcode whose entire value is one field encodes to
-nothing, and nothing is not a barcode, so the renderer rejects it and the whole
-label — every other object included — fails to draw. Standing the name in keeps
-the label renderable, and reads as a placeholder rather than as a value, which
-an empty box does not.
-
 -}
 previewValues : Editor -> Dict String String
 previewValues editor =
-    Types.slotsIn editor.label
-        |> List.map
-            (\name ->
-                ( name
-                , case Dict.get name editor.previewParams of
-                    Just value ->
-                        if String.trim value == "" then
-                            name
+    Types.previewValues editor.label editor.previewParams
 
-                        else
-                            value
 
-                    Nothing ->
-                        name
-                )
-            )
-        |> Dict.fromList
+runOf : Model -> Maybe Run
+runOf model =
+    case model.page of
+        Printing run ->
+            Just run
+
+        _ ->
+            Nothing
+
+
+mapRun : (Run -> Run) -> Model -> Model
+mapRun f model =
+    case model.page of
+        Printing run ->
+            { model | page = Printing (f run) }
+
+        _ ->
+            model
+
+
+formsOf : Model -> Maybe Forms
+formsOf model =
+    case model.page of
+        Settings forms ->
+            Just forms
+
+        _ ->
+            Nothing
 
 
 editorOf : Model -> Maybe Editor
@@ -607,6 +706,83 @@ applyDrag drag x y =
 
             else
                 resizeBox origin target
+
+
+{-| The label's own lines: its middle, and its thirds, on each axis.
+
+Thirds as well as the middle because a label is usually laid out as bands — a
+name, a code, a date — and the eye reads even thirds as deliberate in a way that
+almost-even ones do not.
+
+-}
+type alias Guides =
+    { vertical : Maybe Int
+    , horizontal : Maybe Int
+    }
+
+
+noGuides : Guides
+noGuides =
+    { vertical = Nothing, horizontal = Nothing }
+
+
+{-| Where the guide lines fall along one axis of a given length.
+-}
+guidesAlong : Int -> List Int
+guidesAlong extent =
+    [ extent // 3, extent // 2, extent * 2 // 3 ]
+
+
+{-| How close a centre has to be to a guide before it takes hold, in dots.
+
+Wide enough that the guide can be reached deliberately, narrow enough that an
+object placed near the middle on purpose is not dragged onto it. Half a
+millimetre at 203 dpi.
+
+-}
+guideTolerance : Int
+guideTolerance =
+    4
+
+
+{-| Pull an object's centre onto a guide line it is already near.
+
+This runs after the grid snap and overrides it, because landing on the middle is
+a stronger intention than landing on a grid line; a grid step that happens not
+to divide the label would otherwise make the centre unreachable.
+
+The object is moved by the difference rather than assigned a position, so a
+barcode whose drawn box is not its declared box still ends up centred on what
+you can see.
+
+-}
+snapToGuides : Int -> Int -> Bounds -> Object -> ( Object, Guides )
+snapToGuides labelWidth labelHeight bounds object =
+    let
+        nearest extent centre =
+            guidesAlong extent
+                |> List.filter (\guide -> abs (guide - centre) <= guideTolerance)
+                |> List.sortBy (\guide -> abs (guide - centre))
+                |> List.head
+
+        centreX =
+            bounds.x + bounds.w // 2
+
+        centreY =
+            bounds.y + bounds.h // 2
+
+        vertical =
+            nearest labelWidth centreX
+
+        horizontal =
+            nearest labelHeight centreY
+    in
+    ( { object
+        | x = object.x + Maybe.withDefault centreX vertical - centreX
+        , y = object.y + Maybe.withDefault centreY horizontal - centreY
+      }
+    , { vertical = vertical, horizontal = horizontal }
+    )
 
 
 {-| Round an object's box onto the grid.

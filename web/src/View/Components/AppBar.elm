@@ -43,11 +43,11 @@ nav : Model -> Html Msg
 nav model =
     div [ class "nav" ]
         [ item model Browse "Labels"
-        , case model.page of
-            Model.Editing editor ->
-                item model (Editor editor.label.id) "Editor"
+        , case openLabel model of
+            Just id ->
+                item model (Editor id) "Editor"
 
-            _ ->
+            Nothing ->
                 span
                     [ class "nav-item is-disabled"
                     , title "Open a label to edit it."
@@ -55,6 +55,25 @@ nav model =
                     [ text "Editor" ]
         , item model Settings "Settings"
         ]
+
+
+{-| The label a screen is working on, if any.
+
+The print screen counts: it is looking at one label, so the editor tab has
+somewhere to go and the two screens can be moved between.
+
+-}
+openLabel : Model -> Maybe String
+openLabel model =
+    case model.page of
+        Model.Editing editor ->
+            Just editor.label.id
+
+        Model.Printing run ->
+            Just run.label.id
+
+        _ ->
+            Nothing
 
 
 item : Model -> Route -> String -> Html Msg
@@ -74,6 +93,9 @@ isCurrent model route =
             True
 
         ( Model.Editing _, Editor _ ) ->
+            True
+
+        ( Model.Printing _, Print _ ) ->
             True
 
         ( Model.Settings _, Settings ) ->
