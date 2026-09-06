@@ -1,39 +1,30 @@
-/* Controls, the canvas stage, and the object and property panels. */
+/* The parts the editor is assembled from.
+ *
+ * Order follows the screen: controls, then the properties bar, the rail, the
+ * canvas, the status strip, the print panel, and the notice.
+ */
 
 /* CONTROLS */
 
-/* Buttons are rounded where structural elements are square. That is a
- * deliberate exception in the design system, not an inconsistency. */
 .button {
     background: var(--surface);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-btn);
     color: var(--text);
     cursor: pointer;
-    font: inherit;
+    font-family: inherit;
     font-size: 12px;
     font-weight: 600;
-    padding: 5px 11px;
-    text-decoration: none;
-    white-space: nowrap;
+    padding: 6px 14px;
 }
 
 .button:hover:not(:disabled) {
     background: var(--surface-sunken);
 }
 
-/* Disabled has to read as disabled and still be legible. Fading to 45% took the
- * danger colour down to a pink that could barely be seen on white. */
 .button:disabled {
-    color: var(--text-muted);
     cursor: default;
-    opacity: 0.7;
-}
-
-.button-primary:disabled {
-    background: var(--surface-sunken);
-    border-color: var(--border);
-    color: var(--text-muted);
+    opacity: 0.4;
 }
 
 .button-primary {
@@ -47,290 +38,482 @@
     border-color: var(--accent-hover);
 }
 
+.button-primary:disabled {
+    background: var(--border);
+    border-color: var(--border);
+    color: var(--text-muted);
+    opacity: 1;
+}
+
 .button-danger {
     color: var(--danger);
+}
+
+.button-block {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+}
+
+.button-icon {
+    align-items: center;
+    display: flex;
+    gap: var(--gap);
+    justify-content: center;
+}
+
+.button-icon .icon {
+    height: 16px;
+    width: 16px;
+}
+
+/* A square button carrying nothing but a glyph. Used where the action is one of
+ * a row of related ones and a word each would be a wall of text. */
+.icon-button {
+    align-items: center;
+    background: none;
+    border: 1px solid transparent;
+    border-radius: var(--radius-btn);
+    color: var(--text-muted);
+    cursor: pointer;
+    display: flex;
+    height: 28px;
+    justify-content: center;
+    padding: 0;
+    width: 28px;
+}
+
+.icon-button:hover:not(:disabled) {
+    background: var(--surface);
+    border-color: var(--border);
+    color: var(--text);
+}
+
+.icon-button:disabled {
+    cursor: default;
+    opacity: 0.35;
+}
+
+.icon-button.is-active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-text);
+}
+
+.icon-button-danger:hover:not(:disabled) {
+    color: var(--danger);
+}
+
+.icon-button .icon {
+    height: 17px;
+    width: 17px;
+}
+
+.icon {
+    display: block;
 }
 
 .input,
 .select {
     background: var(--surface);
     border: 1px solid var(--border-strong);
-    border-radius: var(--radius-card);
+    border-radius: var(--radius-btn);
     color: var(--text);
-    font: inherit;
-    font-size: 13px;
-    padding: 4px 6px;
+    font-family: inherit;
+    font-size: 12px;
+    padding: 5px 7px;
     width: 100%;
 }
 
-.input::placeholder,
-.select::placeholder {
-    color: var(--text-muted);
-    opacity: 1;
+.input::placeholder {
+    color: var(--text-faint);
 }
 
 .input-multiline {
-    font-family: var(--font-mono);
-    min-height: 56px;
+    line-height: 1.4;
+    min-height: 26px;
     resize: vertical;
+}
+
+.input-number {
+    width: 100%;
+}
+
+.select-narrow {
+    padding-right: 4px;
 }
 
 .checkbox {
     align-items: center;
     cursor: pointer;
-    display: inline-flex;
+    display: flex;
+    font-size: 12px;
     gap: 5px;
-    font-size: 13px;
+    white-space: nowrap;
 }
 
 .checkbox input {
     accent-color: var(--accent);
-    height: 15px;
+    height: 14px;
     margin: 0;
-    width: 15px;
+    width: 14px;
 }
 
-/* Disabling the input alone leaves its label at full strength, so the control
- * still reads as available. The label has to dim with it. */
 .checkbox:has(input:disabled) {
-    color: var(--text-muted);
     cursor: default;
+    opacity: 0.4;
 }
 
-/* TOOLBAR */
-
-/* Zones are told apart by fill and elevation rather than by rules, so this
- * carries a shadow instead of a border. */
-.toolbar {
-    align-items: center;
-    background: var(--surface);
-    box-shadow: var(--shadow-sm);
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--gap);
-    padding: 6px 12px;
-    position: relative;
-    z-index: 3;
+.unit {
+    color: var(--text-faint);
+    font-size: 11px;
 }
 
-.toolbar-group {
-    display: flex;
-    gap: 2px;
-}
-
-.toolbar-sep {
-    align-self: stretch;
-    border-left: 1px solid var(--border);
-    margin: 0 2px;
-}
-
-/* An icon with its name underneath, rather than an icon with a tooltip. A
- * tooltip only helps someone who already suspects what the icon does. */
-.tool {
-    align-items: center;
-    background: none;
-    border: 1px solid transparent;
-    border-radius: var(--radius-btn);
-    color: var(--text);
-    cursor: pointer;
-    display: flex;
-    flex-direction: column;
-    font: inherit;
-    gap: 1px;
-    justify-content: center;
-    min-width: 54px;
-    padding: 4px 6px;
-}
-
-.tool:hover:not(:disabled) {
-    background: var(--surface-sunken);
-    border-color: var(--border);
-}
-
-.tool:disabled {
-    color: var(--text-muted);
-    cursor: default;
-    opacity: 0.55;
-}
-
-.tool-label {
-    font-size: 9px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    line-height: 1.2;
-    text-transform: uppercase;
-    white-space: nowrap;
-}
-
-.tool-danger:not(:disabled) {
-    color: var(--danger);
-}
-
-.tool-primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-text);
-}
-
-.tool-primary:hover:not(:disabled) {
-    background: var(--accent-hover);
-    border-color: var(--accent-hover);
-}
-
-.tool.is-active {
-    background: var(--surface-sunken);
-    border-color: var(--accent);
-    color: var(--accent);
-}
-
-.canvas-rotator {
-    flex: none;
-    position: relative;
-}
-
-/* The stage is turned about its own top-left and pushed back into place, so
- * the wrapper above holds the space the turned box actually occupies. */
-.canvas-rotator > .canvas-stage {
-    position: absolute;
-    transform-origin: 0 0;
-}
-
-.tool.is-dirty .tool-label {
-    font-weight: 700;
-}
-
-.icon {
-    display: block;
-    flex: none;
-}
-
-/* The zoom control keeps the same shape as the buttons beside it so the row
- * reads as one strip rather than a select dropped into a toolbar. */
-.zoom {
-    align-items: center;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    padding: 4px 6px;
-}
-
-.zoom .select {
-    padding: 2px 4px;
-    width: auto;
-}
-
-.toolbar-spacer {
-    flex: 1;
-}
-
-.label-name-input {
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: var(--radius);
-    color: var(--text);
-    font: inherit;
-    font-size: 15px;
-    font-weight: 600;
-    padding: 4px 6px;
-    width: 200px;
-}
-
-.label-name-input:hover,
-.label-name-input:focus {
-    background: var(--surface-sunken);
-    border-color: var(--border);
-}
-
-/* An unsaved change has to be visible without relying on colour alone: the
- * button text carries a marker too. */
-.button.is-dirty {
-    font-weight: 600;
-}
-
-/* PROPERTIES BAR
+/* THE PROPERTIES BAR
  *
- * Fixed height, always. The whole point of moving this out of a side panel was
- * that selecting a different object must not move anything else on the page.
+ * A fixed height, divided into titled segments. When there are more controls
+ * than fit — a text object has a dozen — the bar scrolls sideways rather than
+ * growing, because growing would move the canvas.
  */
 
-/* Fixed height, always. Selecting a different object must not move the canvas
- * underneath it: chasing controls around the page is what a side panel that
- * grows with the selection does. */
 .properties {
     align-items: stretch;
     background: var(--zone-properties);
     box-shadow: var(--shadow-sm);
     display: flex;
-    height: 128px;
-    min-height: 128px;
-    position: relative;
-    z-index: 2;
-}
-
-.properties-groups {
-    display: flex;
-    flex: 1;
-    gap: 0;
-    min-width: 0;
+    flex: 0 0 var(--properties-height);
+    height: var(--properties-height);
     overflow-x: auto;
     overflow-y: hidden;
+    position: relative;
+    z-index: 2;
 }
 
 .properties-empty {
     align-items: center;
     color: var(--text-muted);
     display: flex;
-    flex: 1;
     justify-content: center;
+    width: 100%;
 }
 
-.group {
+/* Segments size to their contents and the bar scrolls when they no longer fit.
+ * Letting one segment stretch instead would make the others give up width they
+ * do not have, and a control that cannot shrink any further does not clip — it
+ * paints over its neighbour. */
+.segment {
     border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
     flex: none;
-    padding: 8px 12px;
+    gap: 3px;
+    justify-content: center;
+    padding: 0 16px;
 }
 
-.group-title {
+.segment:last-child {
+    border-right: none;
+}
+
+.segment-title {
     color: var(--text-muted);
     font-size: 9px;
     font-weight: 700;
     letter-spacing: 0.1em;
-    margin-bottom: 6px;
     text-transform: uppercase;
+    white-space: nowrap;
 }
 
-.group-fields {
+/* An untitled segment still reserves the title's line, so its controls sit on
+ * the same baseline as every other segment's. */
+.segment-untitled .segment-title {
+    visibility: hidden;
+}
+
+.segment-body {
+    align-items: flex-end;
+    display: flex;
+    gap: var(--gap);
+}
+
+/* The value being edited is the widest field on the bar, but it is a width, not
+ * a claim on the remaining space. */
+.segment-content .micro-control .input:not(.input-number) {
+    width: 220px;
+}
+
+/* The end of the bar stays against the right edge while the fields scroll under
+ * it. It needs its own fill: it is painted over whatever is passing beneath. */
+.properties-tail {
+    background: var(--zone-properties);
+    box-shadow: -6px 0 8px -6px color-mix(in srgb, #2d2b2b 22%, transparent);
+    display: flex;
+    flex: none;
+    margin-left: auto;
+    position: sticky;
+    right: 0;
+}
+
+.properties-tail .segment:first-child {
+    border-left: 1px solid var(--border);
+}
+
+.micro {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
 }
 
-.input-number {
-    width: 64px;
+.micro-label {
+    color: var(--text-faint);
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
 }
 
-.unit {
+.micro-unlabelled .micro-label {
+    visibility: hidden;
+}
+
+.micro-control {
+    align-items: center;
+    display: flex;
+    gap: 6px;
+}
+
+/* Position and size are four numbers of the same width, so they read as a set
+ * rather than as four unrelated fields. */
+.micro-control .input-number {
+    width: 66px;
+}
+
+.micro-control .select {
+    max-width: 140px;
+    width: auto;
+}
+
+.micro-control .input:not(.input-number) {
+    width: 150px;
+}
+
+.micro-control .input-multiline {
+    height: 28px;
+}
+
+.selected-identity {
+    align-items: center;
+    display: flex;
+    gap: var(--gap);
+}
+
+.input-name {
+    font-weight: 600;
+    width: 130px;
+}
+
+.field-readonly {
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: 12px;
+    padding: 5px 0;
+    white-space: nowrap;
 }
 
-/* Shrink-to-fit changing the size behind the user's back is the sort of thing
- * that gets blamed on the renderer, so it is called out rather than muted. */
+/* What shrink-to-fit actually did. It is in the accent because it contradicts
+ * the size box next to it, and that contradiction is the whole point of it. */
 .shrink-notice {
-    color: var(--danger);
+    color: var(--accent);
     font-size: 11px;
     white-space: nowrap;
 }
 
-.field-unlabelled .field-label {
-    visibility: hidden;
+.action-row {
+    align-items: center;
+    display: flex;
+    gap: 2px;
 }
 
-/* CANVAS */
+.action-gap {
+    background: var(--border);
+    height: 18px;
+    margin: 0 6px;
+    width: 1px;
+}
+
+.readout-main {
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.readout-sub {
+    color: var(--text-muted);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+/* THE RAIL */
+
+.rail {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+}
+
+.rail-section {
+    padding: 12px;
+}
+
+.rail-objects {
+    border-top: 1px solid var(--border);
+    flex: 1;
+}
+
+.rail-empty {
+    color: var(--text-faint);
+    font-size: 11px;
+}
+
+/* The palette: an icon over its name, in a grid of three. Naming every tool
+ * costs a line of 9px type and saves guessing at seven small drawings. */
+.tile-grid {
+    display: grid;
+    gap: 6px;
+    grid-template-columns: repeat(3, 1fr);
+}
+
+.tile {
+    align-items: center;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    color: var(--text);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    justify-content: center;
+    padding: 10px 4px 8px;
+}
+
+.tile:hover {
+    border-color: var(--border-strong);
+}
+
+.tile .icon {
+    height: 20px;
+    width: 20px;
+}
+
+.tile-label {
+    color: var(--text-muted);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.object-list {
+    display: flex;
+    flex-direction: column;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+/* A row is: kind, name, whether it carries a field, and whether it is drawn.
+ * The kind sits in a column of its own width so the names line up. */
+.object-row {
+    align-items: center;
+    border-left: 3px solid transparent;
+    cursor: pointer;
+    display: flex;
+    gap: var(--gap);
+    padding: 5px 6px 5px 5px;
+}
+
+.object-row:hover {
+    background: color-mix(in srgb, var(--surface) 60%, transparent);
+}
+
+.object-row.is-selected {
+    background: var(--surface);
+    border-left-color: var(--accent);
+}
+
+.object-kind {
+    color: var(--text-faint);
+    flex: 0 0 30px;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.object-label {
+    flex: 1;
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.object-slot {
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: 10px;
+}
+
+.object-eye {
+    background: none;
+    border: none;
+    color: var(--text-faint);
+    cursor: pointer;
+    display: flex;
+    padding: 0;
+}
+
+.object-eye:hover {
+    color: var(--text);
+}
+
+.object-eye .icon {
+    height: 15px;
+    width: 15px;
+}
+
+/* A hidden object is still in the list and still selectable. It is dimmed
+ * rather than removed, because it is the only way back to it. */
+.object-row.is-hidden .object-label {
+    color: var(--text-faint);
+    text-decoration: line-through;
+}
+
+.object-row.is-dragging {
+    opacity: 0.4;
+}
+
+.object-row.is-drop-target {
+    box-shadow: inset 0 2px 0 var(--accent);
+}
+
+/* THE CANVAS */
+
+.canvas-caption {
+    color: var(--text-muted);
+    display: flex;
+    flex: none;
+    font-size: 9px;
+    font-weight: 600;
+    justify-content: space-between;
+    letter-spacing: 0.08em;
+    padding: 10px 16px 0;
+    text-transform: uppercase;
+}
 
 .canvas-scroll {
     align-items: safe center;
-    background: var(--zone-canvas);
     display: flex;
     flex: 1;
     justify-content: safe center;
@@ -340,7 +523,7 @@
 }
 
 .canvas-stage {
-    box-shadow: var(--shadow-lg, 0 12px 32px rgb(0 0 0 / 22%));
+    box-shadow: var(--shadow-lg);
     flex: none;
     position: relative;
 }
@@ -393,10 +576,6 @@
     cursor: default;
 }
 
-/* Object outlines sit on the label, which is always white. They use the fixed
- * canvas colours rather than the theme's, and are drawn with a non-scaling
- * stroke so a guide stays one hairline wide at every magnification instead of
- * growing into the artwork. */
 /* The in-place text box.
  *
  * Fully opaque, and it has to be. The browser cannot render the printer's own
@@ -427,6 +606,10 @@
     outline: none;
 }
 
+/* Object outlines sit on the label, which is always white. They use the fixed
+ * canvas colours rather than the theme's, and are drawn with a non-scaling
+ * stroke so a guide stays one hairline wide at every magnification instead of
+ * growing into the artwork. */
 .object-outline {
     fill: none;
     stroke: var(--canvas-guide);
@@ -449,222 +632,336 @@
     vector-effect: non-scaling-stroke;
 }
 
-/* LAYERS AND PRINT PANEL */
+/* THE STATUS STRIP
+ *
+ * How things land, and how big they look: the two settings that change what the
+ * canvas does without changing the label.
+ */
 
-.layers,
-.print-panel {
-    display: flex;
-    flex-direction: column;
-    gap: var(--gap);
-    height: 100%;
-}
-
-.object-grip {
-    color: var(--text-muted);
-    cursor: grab;
-    flex: none;
-    font-size: 11px;
-    line-height: 1;
-}
-
-.object-row.is-dragging {
-    opacity: 0.4;
-}
-
-/* A line where the row will land, rather than moving the list around under the
- * pointer while the drag is still in progress. */
-.object-row.is-drop-target {
-    box-shadow: 0 2px 0 -1px var(--accent);
-}
-
-.print-detail {
-    display: grid;
-    gap: 1px;
-    padding: 6px 8px;
-    background: var(--surface-sunken);
-    border-radius: var(--radius);
-}
-
-.printer-list {
-    display: grid;
-    gap: 4px;
-    list-style: none;
-    margin: 0;
-    padding: 0;
-}
-
-.printer-row {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    cursor: pointer;
-    display: grid;
-    gap: 1px;
-    padding: 6px 8px;
-}
-
-.printer-row:hover {
-    background: var(--surface-sunken);
-}
-
-.printer-row.is-chosen {
-    background: var(--surface);
-    border-color: var(--border-strong);
-    box-shadow: inset 3px 0 0 var(--accent);
-}
-
-.printer-name {
-    font-weight: 600;
-}
-
-.printer-transport,
-.printer-settings {
-    color: var(--text-muted);
-    font-size: 11px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.button-block {
-    width: 100%;
-}
-
-.button-icon {
+.statusbar {
     align-items: center;
+    background: var(--zone-rail);
     display: flex;
-    gap: 6px;
-    justify-content: center;
+    flex: 0 0 var(--statusbar-height);
+    gap: 16px;
+    height: var(--statusbar-height);
+    padding-right: 12px;
 }
 
-.print-footer {
-    border-top: 1px solid var(--border);
-    margin-top: auto;
-    padding-top: var(--gap);
+.statusbar-spacer {
+    flex: 1;
 }
 
-/* OBJECT LIST */
-
-.object-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-}
-
-.object-row {
-    align-items: baseline;
-    border: 1px solid transparent;
-    border-left: 3px solid transparent;
-    border-radius: var(--radius-card);
+/* Snapping is the one setting here that changes where objects end up, so it is
+ * the one that gets the accent when it is on. */
+.snap-toggle {
+    align-self: stretch;
+    align-items: center;
+    background: none;
+    border: none;
+    color: var(--text-muted);
     cursor: pointer;
     display: flex;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
     gap: 6px;
-    padding: 4px 6px;
-}
-
-.object-row:hover {
-    background: var(--surface-sunken);
-}
-
-/* A selected row is marked by a bar down its leading edge rather than by a
- * ring around it, which is what the system does everywhere a row is chosen. */
-.object-row.is-selected {
-    background: var(--surface);
-    border-left-color: var(--accent);
-}
-
-.object-row.is-hidden {
-    opacity: 0.5;
-}
-
-.object-kind {
-    color: var(--text-muted);
-    flex: none;
-    font-family: var(--font-mono);
-    font-size: 10px;
+    letter-spacing: 0.08em;
+    padding: 0 14px;
     text-transform: uppercase;
-    width: 52px;
 }
 
-.object-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+.snap-toggle.is-on {
+    background: var(--accent);
+    color: var(--accent-text);
 }
 
-/* PROPERTIES */
-
-.fieldset {
-    border-top: 1px solid var(--border);
-    margin-top: 12px;
-    padding-top: 12px;
+.snap-mark {
+    font-size: 13px;
 }
 
-.fieldset:first-of-type {
-    border-top: none;
-    margin-top: 0;
-    padding-top: 0;
-}
-
-.fieldset-title {
-    font-size: 12px;
-    font-weight: 600;
-    margin-bottom: var(--gap);
-}
-
-.field {
+.status-field {
     align-items: center;
-    display: grid;
+    display: flex;
     gap: 6px;
-    grid-template-columns: 68px auto;
-    margin-bottom: 0;
 }
 
-.field .input,
-.field .select {
-    max-width: 168px;
+.status-label {
+    color: var(--text-faint);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.status-field .select {
+    font-size: 11px;
+    padding: 3px 4px;
     width: auto;
 }
 
-.field .input-multiline {
-    min-height: 44px;
-    width: 168px;
-}
-
-.field-label {
+/* The readout keeps its width whether or not the pointer is over the canvas, so
+ * the zoom controls beside it do not shuffle sideways as the pointer enters. */
+.status-readout {
     color: var(--text-muted);
     font-size: 11px;
+    min-width: 150px;
 }
 
-.field-control {
+.zoom {
+    align-items: center;
+    display: flex;
+    gap: 4px;
+}
+
+.zoom-step,
+.zoom-fit {
+    background: none;
+    border: 1px solid transparent;
+    border-radius: var(--radius-btn);
+    color: var(--text);
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12px;
+    padding: 3px 9px;
+}
+
+.zoom-step:hover:not(:disabled),
+.zoom-fit:hover {
+    background: var(--surface);
+    border-color: var(--border);
+}
+
+.zoom-step:disabled {
+    cursor: default;
+    opacity: 0.35;
+}
+
+.zoom-level {
+    color: var(--text-muted);
+    font-size: 11px;
+    min-width: 46px;
+    text-align: center;
+}
+
+/* THE PRINT PANEL */
+
+.print-panel {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.panel-header {
+    padding: 14px 16px 10px;
+}
+
+.panel-title {
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.panel-subtitle {
+    color: var(--text-muted);
+    font-size: 11px;
+    margin: 2px 0 0;
+}
+
+.panel-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0 16px 16px;
+}
+
+.panel-section {
+    padding-top: 14px;
+}
+
+.panel-field {
+    margin-bottom: var(--gap);
+}
+
+.panel-label {
+    color: var(--text-faint);
+    display: block;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    margin-bottom: 3px;
+    text-transform: uppercase;
+}
+
+.field-cards {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
+}
+
+.field-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    padding: 10px;
+}
+
+.field-card-head {
+    align-items: center;
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 6px;
+}
+
+.field-name {
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.panel-notice {
+    background: var(--accent-wash);
+    border-radius: var(--radius-card);
+    margin-top: var(--gap);
+    padding: 10px;
+}
+
+.panel-notice .hint {
+    margin-top: 0;
+}
+
+.print-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin-bottom: var(--gap);
+}
+
+.printer-name {
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.printer-transport {
+    color: var(--text-muted);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* The action sits at the bottom of the panel and stays there, because it is the
+ * end of the task and everything above it is preparation. */
+.panel-foot {
+    border-top: 1px solid var(--border);
+    flex: none;
+    padding: 12px 16px;
+}
+
+.panel-foot .hint {
+    margin-bottom: 0;
+    text-align: center;
+}
+
+/* SETTINGS TABLES */
+
+.table {
+    border-collapse: collapse;
+    width: 100%;
+}
+
+.table th {
+    color: var(--text-muted);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    padding: 0 8px 6px;
+    text-align: left;
+    text-transform: uppercase;
+}
+
+.table td {
+    border-top: 1px solid var(--border);
+    padding: 7px 8px;
+}
+
+.row-actions {
+    text-align: right;
+    width: 1%;
+}
+
+/* The add form is a row of fields ending in the button that submits it, so it
+ * reads as one action rather than as a stack of unrelated boxes. */
+.inline-form {
+    align-items: flex-end;
+    border-top: 1px solid var(--border);
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    min-width: 0;
+    gap: var(--gap);
+    margin-top: 12px;
+    padding-top: 14px;
 }
 
-.field-readonly {
-    color: var(--text-muted);
-    font-family: var(--font-mono);
-    font-size: 12px;
+.inline-form .inline-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
 }
 
-/* NOTICES */
+.inline-form .field-label {
+    color: var(--text-faint);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.inline-form .input,
+.inline-form .select {
+    width: 150px;
+}
+
+.inline-form .input.mono {
+    width: 220px;
+}
+
+/* THE NOTICE
+ *
+ * A strip under the app bar rather than a modal. Modals are right for anything
+ * that blocks — a wrong stock, an overlapping serial range — and wrong for
+ * "Saved", which needs no decision and would cost a dismissal every time.
+ *
+ * It floats over the interface instead of taking a band of its own, because a
+ * band appearing at the top pushes every zone below it down by its own height.
+ * The properties bar is a fixed height precisely so that the canvas does not
+ * move; a notice that moved the whole application would undo that for the sake
+ * of one line of text.
+ */
 
 .notice {
     align-items: center;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-md);
     display: flex;
+    font-size: 12px;
     gap: var(--gap);
-    padding: 8px 12px;
+    justify-content: center;
+    left: 50%;
+    max-width: min(560px, calc(100vw - 32px));
+    padding: 8px 10px 8px 16px;
+    position: fixed;
+    top: calc(var(--appbar-height) + 12px);
+    transform: translateX(-50%);
+    z-index: 50;
 }
 
 .notice-info {
     background: var(--surface);
-    box-shadow: var(--shadow-sm);
+    color: var(--text);
 }
 
 .notice-problem {
-    background: var(--surface);
-    box-shadow: inset 0 -2px 0 var(--danger);
+    background: var(--accent-wash);
+    border-color: var(--accent);
     color: var(--danger);
 }
 
@@ -673,74 +970,7 @@
     border: none;
     color: inherit;
     cursor: pointer;
-    font-size: 18px;
+    font-size: 15px;
     line-height: 1;
-    margin-left: auto;
     padding: 0 4px;
-}
-
-/* SETTINGS */
-
-.table {
-    border-collapse: collapse;
-    margin-bottom: 16px;
-    width: 100%;
-}
-
-.table th {
-    border-bottom: 1px solid var(--border);
-    color: var(--text-muted);
-    font-size: 9px;
-    font-weight: 700;
-    letter-spacing: 0.1em;
-    padding: 4px 8px;
-    text-align: left;
-    text-transform: uppercase;
-}
-
-.table td {
-    border-bottom: 1px solid var(--border);
-    padding: 6px 8px;
-}
-
-.table .numeric {
-    font-family: var(--font-mono);
-    font-size: 12px;
-}
-
-.table .row-actions {
-    text-align: right;
-    width: 1%;
-}
-
-.mono {
-    font-family: var(--font-mono);
-    font-size: 12px;
-}
-
-.inline-form {
-    align-items: end;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--gap);
-}
-
-.inline-field {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 110px;
-}
-
-.inline-field .input,
-.inline-field .select {
-    width: auto;
-}
-
-.help-list {
-    color: var(--text-muted);
-    font-size: 12px;
-    line-height: 1.7;
-    margin: 12px 0 0;
-    padding-left: 18px;
 }

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/borud/tspl/pkg/model"
+	"github.com/borud/labeler/pkg/model"
 )
 
 // newID returns an identifier for a newly created entity.

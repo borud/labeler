@@ -1,8 +1,9 @@
-/* Foundations: colour, type and page layout.
+/* Foundations: colour, type and the shell each screen sits in.
  *
  * The palette is the Modernist system from plan/design/design-input/tokens.css.
- * Zones are told apart by fill rather than by borders, so the page reads as
- * areas rather than as a grid of ruled boxes.
+ * Zones are told apart by fill and elevation rather than by borders, so the
+ * page reads as areas rather than as a grid of ruled boxes. Exactly one 1px
+ * rule is used anywhere, under the app bar.
  *
  * Archivo is served from the same endpoint as the label fonts. The design asks
  * for weight 800 on headings; the bundled family carries 400 and 700, because
@@ -17,9 +18,11 @@
     --border-strong: #bab6b6;
     --text: #201e1d;
     --text-muted: #605d5d;
+    --text-faint: #7d7979;
     --accent: #ec3013;
     --accent-hover: #dd2b0f;
     --accent-text: #ffffff;
+    --accent-wash: #fff2ef;
     --danger: #ae1800;
     --focus: #ec3013;
 
@@ -41,6 +44,7 @@
 
     --shadow-sm: 0 1px 2px color-mix(in srgb, #2d2b2b 14%, transparent);
     --shadow-md: 0 3px 10px color-mix(in srgb, #2d2b2b 16%, transparent);
+    --shadow-lg: 0 12px 32px color-mix(in srgb, #2d2b2b 22%, transparent);
 
     /* Structural elements are square. Buttons and cards are not — a deliberate
      * exception to the system's default of zero. */
@@ -52,8 +56,11 @@
     --font: "archivo", system-ui, -apple-system, sans-serif;
     --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
+    --appbar-height: 48px;
+    --properties-height: 72px;
+    --statusbar-height: 40px;
     --rail-width: 224px;
-    --panel-width: 300px;
+    --panel-width: 360px;
 }
 
 /* The dark palette is defined once and applied three ways: by the system
@@ -71,9 +78,11 @@
         --border-strong: #605d5d;
         --text: #f3f2f2;
         --text-muted: #9b9797;
+        --text-faint: #7d7979;
         --accent: #ff563c;
         --accent-hover: #ff9783;
         --accent-text: #201e1d;
+        --accent-wash: #33231f;
         --danger: #ff9783;
         --focus: #ff563c;
         --zone-rail: #201e1d;
@@ -91,9 +100,11 @@
     --border-strong: #605d5d;
     --text: #f3f2f2;
     --text-muted: #9b9797;
+    --text-faint: #7d7979;
     --accent: #ff563c;
     --accent-hover: #ff9783;
     --accent-text: #201e1d;
+    --accent-wash: #33231f;
     --danger: #ff9783;
     --focus: #ff563c;
     --zone-rail: #201e1d;
@@ -126,6 +137,13 @@ body {
     height: 100%;
 }
 
+.page {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+}
+
 h1 {
     font-size: 22px;
     font-weight: 700;
@@ -150,6 +168,10 @@ p {
 .field-readonly,
 .mono {
     font-variant-numeric: tabular-nums;
+}
+
+.mono {
+    font-family: var(--font-mono);
 }
 
 .hint {
@@ -181,11 +203,177 @@ p {
     outline-offset: 2px;
 }
 
+/* Small capitals over a zone or a group of fields. The design labels every
+ * region this way, and it is what makes a row of unlabelled boxes readable. */
+.section-title {
+    align-items: baseline;
+    color: var(--text-muted);
+    display: flex;
+    font-size: 9px;
+    font-weight: 700;
+    justify-content: space-between;
+    letter-spacing: 0.1em;
+    margin-bottom: var(--gap);
+    text-transform: uppercase;
+}
+
+.section-count,
+.section-aside {
+    color: var(--text-faint);
+    font-weight: 400;
+    letter-spacing: 0.04em;
+    text-transform: none;
+}
+
+.section-count {
+    font-variant-numeric: tabular-nums;
+}
+
+/* THE APP BAR
+ *
+ * Identity and navigation on the left, always in the same place; whatever the
+ * screen needs after that. The one rule in the interface is the one under this
+ * bar, because it separates chrome from document rather than one region of
+ * chrome from another.
+ */
+
+.appbar {
+    align-items: center;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex: 0 0 var(--appbar-height);
+    gap: 12px;
+    height: var(--appbar-height);
+    padding-right: 12px;
+}
+
+.brand {
+    align-items: center;
+    align-self: stretch;
+    border-right: 1px solid var(--border);
+    display: flex;
+    gap: var(--gap);
+    padding: 0 16px;
+}
+
+.brand-mark {
+    background: var(--accent);
+    display: block;
+    height: 12px;
+    width: 12px;
+}
+
+.brand-name {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.nav {
+    align-items: stretch;
+    align-self: stretch;
+    border-right: 1px solid var(--border);
+    display: flex;
+    padding-right: 12px;
+}
+
+.nav-item {
+    align-items: center;
+    /* The active tab gains a 2px underline. Reserving the same space when it is
+     * not active keeps the words from moving as you change screens. */
+    border-bottom: 2px solid transparent;
+    color: var(--text-muted);
+    display: flex;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    padding: 2px 14px 0;
+    text-decoration: none;
+    text-transform: uppercase;
+}
+
+.nav-item:hover:not(.is-disabled) {
+    color: var(--text);
+}
+
+.nav-item.is-active {
+    border-bottom-color: var(--accent);
+    color: var(--accent);
+}
+
+.nav-item.is-disabled {
+    color: var(--text-faint);
+    cursor: default;
+    opacity: 0.5;
+}
+
+.appbar-spacer {
+    flex: 1;
+}
+
+/* The document's name is editable in place. It looks like a heading until the
+ * pointer is over it, because it is one. */
+.document-name {
+    background: none;
+    border: 1px solid transparent;
+    border-radius: var(--radius-btn);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    max-width: 280px;
+    padding: 4px 6px;
+}
+
+.document-name:hover,
+.document-name:focus {
+    background: var(--bg);
+    border-color: var(--border);
+    outline: none;
+}
+
+.saved-state {
+    align-items: center;
+    color: var(--text-muted);
+    display: flex;
+    font-size: 11px;
+    gap: 6px;
+    white-space: nowrap;
+}
+
+.saved-dot {
+    background: var(--border-strong);
+    border-radius: 50%;
+    height: 6px;
+    width: 6px;
+}
+
+.saved-state.is-dirty .saved-dot {
+    background: var(--accent);
+}
+
+/* The accent is reserved: primary action, template badge, selection. Using it
+ * anywhere else costs it its meaning. */
+.badge {
+    background: var(--accent);
+    border-radius: var(--radius-card);
+    color: var(--accent-text);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    padding: 2px 7px;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
 /* BROWSE */
 
 .browse {
-    padding: 24px;
     overflow: auto;
+    padding: 24px;
 }
 
 .browse-header {
@@ -242,21 +430,16 @@ p {
     margin: 2px 0 0;
 }
 
-/* The accent is reserved: primary action, template badge, selection. Using it
- * anywhere else costs it its meaning. */
-.badge {
-    background: var(--accent);
-    border-radius: var(--radius-card);
-    color: var(--accent-text);
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
+.label-list-item .badge {
     margin-left: var(--gap);
-    padding: 1px 7px;
-    text-transform: uppercase;
 }
 
-/* EDITOR */
+/* THE EDITOR'S ZONES
+ *
+ * Five bands, none of which move. The properties bar's fixed height is the
+ * load-bearing one: selecting a different object changes what is in it and
+ * never how tall it is, so the canvas underneath stays put.
+ */
 
 .editor {
     display: flex;
@@ -271,29 +454,32 @@ p {
     min-height: 0;
 }
 
-.editor-sidebar {
+.zone-rail {
     background: var(--zone-rail);
     box-shadow: var(--shadow-md);
     flex: 0 0 var(--rail-width);
     overflow-y: auto;
-    padding: 12px;
     position: relative;
     z-index: 1;
 }
 
-.editor-print {
-    background: var(--zone-panel);
-    flex-basis: var(--panel-width);
+.zone-canvas {
+    background: var(--zone-canvas);
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
 }
 
-/* Small capitals over a section, the way the design labels every zone. */
-.sidebar-title {
-    color: var(--text-muted);
-    font-size: 9px;
-    font-weight: 700;
-    letter-spacing: 0.1em;
-    margin-bottom: var(--gap);
-    text-transform: uppercase;
+.zone-panel {
+    background: var(--zone-panel);
+    box-shadow: var(--shadow-md);
+    display: flex;
+    flex: 0 0 var(--panel-width);
+    flex-direction: column;
+    min-height: 0;
+    position: relative;
+    z-index: 1;
 }
 
 /* SETTINGS */
@@ -301,6 +487,10 @@ p {
 .settings {
     overflow: auto;
     padding: 24px;
+}
+
+.settings h1 {
+    margin-bottom: 20px;
 }
 
 .settings-section {

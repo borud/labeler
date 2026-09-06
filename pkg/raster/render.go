@@ -3,7 +3,7 @@ package raster
 import (
 	"fmt"
 
-	"github.com/borud/tspl/pkg/model"
+	"github.com/borud/labeler/pkg/model"
 )
 
 // Size is an object's footprint on the label, in dots.

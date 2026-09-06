@@ -6,7 +6,7 @@ import (
 	"github.com/borud/dbx"
 	"github.com/jmoiron/sqlx"
 
-	"github.com/borud/tspl/pkg/model"
+	"github.com/borud/labeler/pkg/model"
 )
 
 const labelColumns = `id, name, media_id, dpi, width_dots, height_dots, objects, is_template, params, created_at, updated_at`

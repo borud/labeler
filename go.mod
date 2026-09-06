@@ -1,4 +1,4 @@
-module github.com/borud/tspl
+module github.com/borud/labeler
 
 go 1.25.1
 

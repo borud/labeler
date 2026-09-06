@@ -11,8 +11,8 @@ import (
 	"github.com/makiuchi-d/gozxing"
 	"github.com/makiuchi-d/gozxing/oned"
 
-	"github.com/borud/tspl/pkg/model"
-	"github.com/borud/tspl/pkg/raster"
+	"github.com/borud/labeler/pkg/model"
+	"github.com/borud/labeler/pkg/raster"
 )
 
 // TestPrintedBytesContainAScannableBarcode closes the loop on the whole

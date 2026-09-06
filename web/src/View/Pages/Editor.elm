@@ -2,209 +2,173 @@ module View.Pages.Editor exposing (view)
 
 {-| The label editor.
 
-The layout is fixed on purpose: toolbar, then a properties bar of constant
-height, then the three columns. Nothing moves when the selection changes, so
-comparing two objects does not turn into chasing controls around the page.
+Five zones, and none of them move:
+
+    app bar          identity, navigation, the document's name and its state
+    properties bar   the selected object, at a fixed height
+    rail             what can be added, and what is already there
+    canvas           the label, with a status strip under it
+    print panel      where it goes
+
+The fixed height of the properties bar is the load-bearing decision. Selecting a
+different object changes what is in it and never how tall it is, so the canvas
+underneath stays exactly where it was and clicking one object after another does
+not turn into aiming at a moving target.
 
 -}
 
-import Html exposing (Html, button, div, input, option, select, span, text)
-import Html.Attributes as Attr exposing (class, classList, disabled, selected, title, value)
+import Html exposing (Html, div, input, span, text)
+import Html.Attributes as Attr exposing (class, classList, title, value)
 import Html.Events exposing (onClick, onInput)
 import Model exposing (Editor, Model)
-import Svg exposing (Svg)
-import Types exposing (Props(..))
+import Types
 import Update exposing (Msg(..))
 import View.Canvas as Canvas
+import View.Components.AppBar as AppBar
 import View.Components.Icons as Icons
-import View.Components.Layers as Layers
 import View.Components.PrintPanel as PrintPanel
 import View.Components.Properties as Properties
+import View.Components.Rail as Rail
+import View.Components.StatusBar as StatusBar
 
 
 view : Model -> Editor -> Html Msg
 view model editor =
     div [ class "editor" ]
-        [ toolbar editor
+        [ AppBar.view model (documentBar editor)
         , Properties.view model editor
         , div [ class "editor-body" ]
-            [ div [ class "editor-sidebar" ] [ Layers.view editor ]
-            , Canvas.view editor
-            , div [ class "editor-sidebar editor-print" ] [ PrintPanel.view model editor ]
+            [ div [ class "zone-rail" ] [ Rail.view editor ]
+            , div [ class "zone-canvas" ]
+                [ caption editor
+                , Canvas.view editor
+                , StatusBar.view editor
+                ]
+            , div [ class "zone-panel" ] [ PrintPanel.view model editor ]
             ]
         ]
 
 
-toolbar : Editor -> Html Msg
-toolbar editor =
-    div [ class "toolbar" ]
-        [ button [ class "button", onClick CloseEditor ] [ text "← Labels" ]
-        , input
-            [ class "label-name-input"
-            , value editor.label.name
-            , onInput SetLabelName
-            , Attr.attribute "aria-label" "Label name"
-            ]
-            []
-        , div [ class "toolbar-group" ] (List.map addButton newObjects)
-        , div [ class "toolbar-sep" ] []
-        , div [ class "toolbar-group" ]
-            [ toolButton Icons.rotate "Rotate" RotateSelected (editor.selected == Nothing)
-            , toolButton Icons.raise "Raise" RaiseSelected (editor.selected == Nothing)
-            , toolButton Icons.lower "Lower" LowerSelected (editor.selected == Nothing)
-            , dangerButton Icons.delete "Delete" DeleteSelected (editor.selected == Nothing)
-            ]
-        , div [ class "toolbar-sep" ] []
-        , div [ class "toolbar-group" ]
-            [ zoom editor
-            , viewRotationButton editor
-            ]
-        , div [ class "toolbar-spacer" ] []
-        , saveButton editor
+
+-- THE DOCUMENT'S HALF OF THE APP BAR
+
+
+documentBar : Editor -> List (Html Msg)
+documentBar editor =
+    [ input
+        [ class "document-name"
+        , value editor.label.name
+        , onInput SetLabelName
+        , Attr.attribute "aria-label" "Label name"
         ]
+        []
+    , templateBadge editor
+    , savedState editor
+    , div [ class "appbar-spacer" ] []
+    , viewRotationButton editor
+    , saveButton editor
+    ]
 
 
-{-| A toolbar button: an icon with its name underneath.
+{-| A label with declared fields prints differently every time, which is worth
+saying on the label's own name rather than three panels away.
+-}
+templateBadge : Editor -> Html Msg
+templateBadge editor =
+    if editor.label.isTemplate then
+        span [ class "badge", title "This label has fields that are filled in at print time." ]
+            [ text "Template" ]
 
-The name is not a tooltip. A tooltip only helps someone who already suspects
-what the icon does, and these are drawn small enough that several of them are
-guessable at best.
+    else
+        text ""
+
+
+{-| Whether what is on screen is what is stored.
+
+The dot carries the state and the words explain it. Colour alone would not:
+saved and unsaved are the two states someone checks at a glance before closing
+the tab.
 
 -}
-toolButton : Svg Msg -> String -> Msg -> Bool -> Html Msg
-toolButton glyph name msg isDisabled =
-    button
-        [ class "tool", onClick msg, disabled isDisabled, title name ]
-        [ glyph, span [ class "tool-label" ] [ text name ] ]
+savedState : Editor -> Html Msg
+savedState editor =
+    div [ classList [ ( "saved-state", True ), ( "is-dirty", editor.dirty ) ] ]
+        [ span [ class "saved-dot" ] []
+        , text
+            (if editor.saving then
+                "Saving…"
 
+             else if editor.dirty then
+                "Unsaved changes"
 
-dangerButton : Svg Msg -> String -> Msg -> Bool -> Html Msg
-dangerButton glyph name msg isDisabled =
-    button
-        [ class "tool tool-danger", onClick msg, disabled isDisabled, title name ]
-        [ glyph, span [ class "tool-label" ] [ text name ] ]
+             else
+                "Saved"
+            )
+        ]
 
 
 saveButton : Editor -> Html Msg
 saveButton editor =
-    button
-        [ classList [ ( "tool", True ), ( "tool-primary", True ), ( "is-dirty", editor.dirty ) ]
+    Html.button
+        [ classList [ ( "button", True ), ( "button-primary", editor.dirty ) ]
         , onClick Save
-        , disabled editor.saving
+        , Attr.disabled (editor.saving || not editor.dirty)
         ]
-        [ Icons.save
-        , span [ class "tool-label" ]
-            [ text
-                (if editor.saving then
-                    "Saving…"
-
-                 else if editor.dirty then
-                    "Save •"
-
-                 else
-                    "Saved"
-                )
-            ]
-        ]
-
-
-{-| The palette of objects that can be added, with sensible starting values.
--}
-newObjects : List ( String, Svg Msg, Props )
-newObjects =
-    [ ( "Text"
-      , Icons.text
-      , Text
-            { content = "Text"
-            , font = "liberation sans"
-            , sizePt = 12
-            , bold = False
-            , italic = False
-            , align = Types.AlignLeft
-            , valign = Types.VAlignTop
-            , lineSpacing = 0
-
-            -- Both on by default. A text box that silently overflows when it
-            -- is narrowed is the more surprising of the two behaviours, and
-            -- between rewrapping and shrinking there is almost always a way to
-            -- make the words fit the box the user drew.
-            , wrap = True
-            , fit = True
-            , invert = False
-            , smoothing = Types.NormalSmoothing
-            }
-      )
-    , ( "Box", Icons.box, Rect { fill = False, thickness = 2, radius = 0 } )
-    , ( "Line", Icons.line, Line { thickness = 2, direction = Types.TopLeftToBottomRight } )
-    , ( "Ellipse", Icons.ellipse, Ellipse { fill = False, thickness = 2 } )
-    , ( "Barcode"
-      , Icons.barcode
-      , Barcode
-            { symbology = Types.Code128
-            , data = "12345678"
-            , moduleDots = 2
-            , showText = True
-            , font = "liberation sans"
-            , sizePt = 8
-            }
-      )
-    , ( "QR", Icons.qr, Qr { content = Types.WebAddress "example.com", ecc = "M", moduleDots = 3 } )
-    ]
-
-
-addButton : ( String, Svg Msg, Props ) -> Html Msg
-addButton ( name, glyph, props ) =
-    button
-        [ class "tool", onClick (AddObject props), title ("Add " ++ name) ]
-        [ glyph, span [ class "tool-label" ] [ text name ] ]
+        [ text "Save" ]
 
 
 {-| Turn the canvas on screen without touching the label.
 
 A long label is wide and short, and looking at it upright uses the screen far
 better than looking at it the way it comes out of the printer. Nothing about the
-document or the print changes, which is why this sits beside the zoom rather
-than among the object controls.
+document or the print changes, which is why this is next to the view controls
+and not among the object ones.
 
 -}
 viewRotationButton : Editor -> Html Msg
 viewRotationButton editor =
-    button
+    Html.button
         [ classList
-            [ ( "tool", True )
+            [ ( "icon-button", True )
             , ( "is-active", editor.viewRotation /= Types.Rotate0 )
             ]
         , onClick RotateView
         , title "Turn the view. The label and the print are unchanged."
+        , Attr.attribute "aria-label" "Turn the view"
         ]
-        [ Icons.rotateView
-        , span [ class "tool-label" ]
-            [ text
-                (if editor.viewRotation == Types.Rotate0 then
-                    "View"
+        [ Icons.rotateView ]
 
-                 else
-                    String.fromInt (Types.rotationToInt editor.viewRotation) ++ "°"
+
+
+-- OVER THE CANVAS
+
+
+{-| What is being printed on, and at what resolution.
+
+Both halves answer questions that come up while laying a label out — whether
+there is room, and whether a detail will survive the dot grid — and neither is
+worth a panel of its own.
+
+-}
+caption : Editor -> Html Msg
+caption editor =
+    let
+        label =
+            editor.label
+
+        mm dots =
+            String.fromFloat (toFloat (round (Types.dotsToMm dots label.dpi * 10)) / 10)
+    in
+    div [ class "canvas-caption" ]
+        [ span [] [ text (mm label.widthDots ++ " × " ++ mm label.heightDots ++ " mm") ]
+        , span [ class "numeric" ]
+            [ text
+                (String.fromInt label.widthDots
+                    ++ " × "
+                    ++ String.fromInt label.heightDots
+                    ++ " dots · "
+                    ++ String.fromInt label.dpi
+                    ++ " dpi"
                 )
             ]
         ]
-
-
-zoom : Editor -> Html Msg
-zoom editor =
-    div [ class "zoom" ]
-        [ select
-            [ class "select"
-            , Attr.attribute "aria-label" "Zoom"
-            , onInput (\s -> SetScale (Maybe.withDefault 2 (String.toInt s)))
-            ]
-            (List.map (zoomOption editor.scale) [ 1, 2, 3, 4, 6 ])
-        , span [ class "tool-label" ] [ text "Zoom" ]
-        ]
-
-
-zoomOption : Int -> Int -> Html Msg
-zoomOption current scale =
-    option
-        [ value (String.fromInt scale), selected (scale == current) ]
-        [ text (String.fromInt scale ++ "×") ]

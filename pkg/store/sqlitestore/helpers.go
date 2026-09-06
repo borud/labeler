@@ -4,8 +4,8 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/borud/tspl/pkg/model"
-	"github.com/borud/tspl/pkg/store"
+	"github.com/borud/labeler/pkg/model"
+	"github.com/borud/labeler/pkg/store"
 )
 
 // translateNotFound converts the driver's no-rows error into the store's own,

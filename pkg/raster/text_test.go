@@ -9,8 +9,8 @@ import (
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/goregular"
 
-	"github.com/borud/tspl/pkg/model"
-	"github.com/borud/tspl/pkg/raster"
+	"github.com/borud/labeler/pkg/model"
+	"github.com/borud/labeler/pkg/raster"
 )
 
 const testDPI = model.DefaultDPI

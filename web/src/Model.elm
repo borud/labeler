@@ -29,8 +29,11 @@ module Model exposing
     , mapEditor
     , mapForms
     , moveAbove
+    , nudge
     , newEditor
+    , previewValues
     , selectedObject
+    , snapObject
     , textAt
     )
 
@@ -123,6 +126,12 @@ type alias Editor =
     -- at it the way it comes out of the printer. Nothing about the document or
     -- the print changes.
     , viewRotation : Types.Rotation
+
+    -- Laying out. The grid is in millimetres because that is what the ruler on
+    -- the desk is in; snapping converts to dots at the point of use.
+    , snap : Bool
+    , gridMm : Float
+    , pointer : Maybe ( Int, Int )
     , saving : Bool
     , dirty : Bool
     , previewParams : Dict String String
@@ -182,6 +191,9 @@ newEditor label =
     , hover = HoverNothing
     , scale = 2
     , viewRotation = Types.Rotate0
+    , snap = True
+    , gridMm = 1
+    , pointer = Nothing
     , saving = False
     , dirty = False
     , previewParams = defaultParams label
@@ -206,6 +218,37 @@ defaultParams : Label -> Dict String String
 defaultParams label =
     label.params
         |> List.map (\p -> ( p.name, p.default ))
+        |> Dict.fromList
+
+
+{-| What the preview substitutes for each field.
+
+A field with nothing in it falls back to its own name. Emptiness is not a
+harmless placeholder here: a barcode whose entire value is one field encodes to
+nothing, and nothing is not a barcode, so the renderer rejects it and the whole
+label — every other object included — fails to draw. Standing the name in keeps
+the label renderable, and reads as a placeholder rather than as a value, which
+an empty box does not.
+
+-}
+previewValues : Editor -> Dict String String
+previewValues editor =
+    Types.slotsIn editor.label
+        |> List.map
+            (\name ->
+                ( name
+                , case Dict.get name editor.previewParams of
+                    Just value ->
+                        if String.trim value == "" then
+                            name
+
+                        else
+                            value
+
+                    Nothing ->
+                        name
+                )
+            )
         |> Dict.fromList
 
 
@@ -564,6 +607,50 @@ applyDrag drag x y =
 
             else
                 resizeBox origin target
+
+
+{-| Round an object's box onto the grid.
+
+Only the leading edge and the extent are snapped, and both to the same grid, so
+two objects snapped to the same step line up exactly rather than nearly. A
+content-sized object keeps its width and height, which belong to its data rather
+than to the box the user drew.
+
+The grid is in millimetres and the document is in dots, so the step is computed
+once per call and never below one dot — a grid finer than the print resolution
+would only pretend to place things it cannot.
+
+-}
+snapObject : Float -> Int -> Object -> Object
+snapObject gridMm dpi object =
+    let
+        step =
+            max 1 (round (gridMm * toFloat dpi / 25.4))
+
+        to n =
+            (n + step // 2) // step * step
+    in
+    if isContentSized object then
+        { object | x = to object.x, y = to object.y }
+
+    else
+        { object | x = to object.x, y = to object.y, w = max minSize (to object.w), h = max minSize (to object.h) }
+
+
+{-| Move an object by whole grid steps.
+
+Nudging is defined in steps rather than in dots so that a nudge and a snapped
+drag agree: an object moved four steps right and four steps back is exactly
+where it started, which is not true of anything that rounds on the way.
+
+-}
+nudge : Float -> Int -> Int -> Int -> Object -> Object
+nudge gridMm dpi stepsX stepsY object =
+    let
+        step =
+            max 1 (round (gridMm * toFloat dpi / 25.4))
+    in
+    { object | x = object.x + stepsX * step, y = object.y + stepsY * step }
 
 
 minSize : Int

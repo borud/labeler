@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/borud/tspl/pkg/store"
+	"github.com/borud/labeler/pkg/store"
 )
 
 // maxBodyBytes bounds a request body. Labels carry inline images, so the limit

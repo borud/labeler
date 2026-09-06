@@ -43,13 +43,14 @@ title model =
             "Label Designer"
 
 
-{-| No subscriptions.
+{-| Only the keyboard.
 
 Dragging is handled entirely by the pointer surface, which covers the canvas, so
 there is no need to listen on the document for mouse moves the way a
-handle-per-object design would.
+handle-per-object design would. Arrow keys are different: the canvas has nothing
+focusable in it, so nothing else would receive them.
 
 -}
 subscriptions : Model -> Sub Msg
-subscriptions _ =
-    Sub.none
+subscriptions =
+    Update.subscriptions

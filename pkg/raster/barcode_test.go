@@ -7,8 +7,8 @@ import (
 	"github.com/makiuchi-d/gozxing/oned"
 	gozxingqr "github.com/makiuchi-d/gozxing/qrcode"
 
-	"github.com/borud/tspl/pkg/model"
-	"github.com/borud/tspl/pkg/raster"
+	"github.com/borud/labeler/pkg/model"
+	"github.com/borud/labeler/pkg/raster"
 )
 
 // decode reads a rendered bitmap back with an independent decoder.

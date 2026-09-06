@@ -6,7 +6,7 @@ import (
 	"github.com/borud/dbx"
 	"github.com/jmoiron/sqlx"
 
-	"github.com/borud/tspl/pkg/model"
+	"github.com/borud/labeler/pkg/model"
 )
 
 const mediaColumns = `id, name, width_mm, height_mm, gap_mm, offset_mm, kind, created_at, updated_at`

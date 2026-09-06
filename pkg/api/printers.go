@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/borud/tspl/pkg/model"
-	"github.com/borud/tspl/pkg/printer"
+	"github.com/borud/labeler/pkg/model"
+	"github.com/borud/labeler/pkg/printer"
 )
 
 func (s *Server) listPrinters(w http.ResponseWriter, r *http.Request) {

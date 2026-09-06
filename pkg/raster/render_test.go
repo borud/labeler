@@ -7,8 +7,8 @@ import (
 	"image/png"
 	"testing"
 
-	"github.com/borud/tspl/pkg/model"
-	"github.com/borud/tspl/pkg/raster"
+	"github.com/borud/labeler/pkg/model"
+	"github.com/borud/labeler/pkg/raster"
 )
 
 // testLabel returns an empty 200x100 dot label.

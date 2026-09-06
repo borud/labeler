@@ -10,23 +10,24 @@ import Html.Events exposing (onCheck, onClick, onInput, onSubmit)
 import Model exposing (Forms, Model)
 import Types exposing (Media, MediaKind(..), Printer)
 import Update exposing (Msg(..))
+import View.Components.AppBar as AppBar
 import View.Components.Remote as Remote
 
 
 view : Model -> Forms -> Html Msg
 view model forms =
-    div [ class "settings" ]
-        [ div [ class "browse-header" ]
-            [ a [ class "button", href "/" ] [ text "← Labels" ]
-            , h1 [] [ text "Settings" ]
-            ]
-        , section "Label stock"
-            [ Remote.view model.media mediaTable
-            , mediaForm forms
-            ]
-        , section "Printers"
-            [ Remote.view model.printers printerTable
-            , printerForm forms
+    div [ class "page" ]
+        [ AppBar.view model []
+        , div [ class "settings" ]
+            [ h1 [] [ text "Settings" ]
+            , section "Label stock"
+                [ Remote.view model.media mediaTable
+                , mediaForm forms
+                ]
+            , section "Printers"
+                [ Remote.view model.printers printerTable
+                , printerForm forms
+                ]
             ]
         ]
 
@@ -34,7 +35,7 @@ view model forms =
 section : String -> List (Html Msg) -> Html Msg
 section title contents =
     div [ class "settings-section" ]
-        (h2 [ class "sidebar-title" ] [ text title ] :: contents)
+        (h2 [ class "section-title" ] [ text title ] :: contents)
 
 
 

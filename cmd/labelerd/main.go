@@ -1,4 +1,4 @@
-// Command tspld serves the label designer.
+// Command labelerd serves the label designer.
 package main
 
 import (
@@ -7,11 +7,11 @@ import (
 
 	"github.com/alecthomas/kong"
 
-	"github.com/borud/tspl/pkg/cli/tspld"
+	"github.com/borud/labeler/pkg/cli/labelerd"
 )
 
 // opt are the parsed command line options.
-var opt tspld.Options
+var opt labelerd.Options
 
 func main() {
 	ktx := kong.Parse(&opt,

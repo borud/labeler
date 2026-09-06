@@ -1,5 +1,5 @@
-// Package tspld is the command line interface to the label designer server.
-package tspld
+// Package labelerd is the command line interface to the label designer server.
+package labelerd
 
 // Options is the top level command line interface.
 type Options struct {

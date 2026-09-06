@@ -6,7 +6,7 @@ import (
 	"github.com/borud/dbx"
 	"github.com/jmoiron/sqlx"
 
-	"github.com/borud/tspl/pkg/model"
+	"github.com/borud/labeler/pkg/model"
 )
 
 const printerColumns = `id, name, transport, dpi, density, speed, rotate_180, created_at, updated_at`

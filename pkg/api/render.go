@@ -11,10 +11,10 @@ import (
 
 	libmodel "github.com/borud/xprinter/pkg/model"
 
-	"github.com/borud/tspl/pkg/model"
-	"github.com/borud/tspl/pkg/printer"
-	"github.com/borud/tspl/pkg/raster"
-	"github.com/borud/tspl/pkg/store"
+	"github.com/borud/labeler/pkg/model"
+	"github.com/borud/labeler/pkg/printer"
+	"github.com/borud/labeler/pkg/raster"
+	"github.com/borud/labeler/pkg/store"
 )
 
 // defaultPreviewScale magnifies the preview so a dot is visible on screen

@@ -1,8 +1,18 @@
 module View.Components.Icons exposing
-    ( barcode
+    ( alignBottom
+    , alignCentre
+    , alignEnd
+    , alignMiddle
+    , alignStart
+    , alignTop
+    , barcode
     , box
     , delete
+    , duplicate
     , ellipse
+    , eye
+    , eyeOff
+    , image
     , line
     , lower
     , print
@@ -188,3 +198,107 @@ print =
         , Svg.path [ A.d "M8 16H5" ] []
         , Svg.rect [ A.x "8", A.y "14", A.width "8", A.height "6" ] []
         ]
+
+
+{-| A framed picture: the shape an image placeholder takes everywhere.
+-}
+image : Svg msg
+image =
+    icon
+        [ Svg.rect [ A.x "3.5", A.y "5", A.width "17", A.height "14", A.rx "1.5" ] []
+        , Svg.circle [ A.cx "9", A.cy "10", A.r "1.6" ] []
+        , Svg.path [ A.d "M4 17l4.5-4.5 3.5 3.5 3-2.5L20 17" ] []
+        ]
+
+
+{-| Shown, and not shown. The struck-through eye is the only widely understood
+way to say an object is still there but not drawn.
+-}
+eye : Svg msg
+eye =
+    icon
+        [ Svg.path [ A.d "M2.5 12S6 6.5 12 6.5 21.5 12 21.5 12 18 17.5 12 17.5 2.5 12 2.5 12z" ] []
+        , Svg.circle [ A.cx "12", A.cy "12", A.r "2.6" ] []
+        ]
+
+
+eyeOff : Svg msg
+eyeOff =
+    icon
+        [ Svg.path [ A.d "M2.5 12S6 6.5 12 6.5c1.7 0 3.2.4 4.5 1M21.5 12s-3.5 5.5-9.5 5.5c-1.7 0-3.2-.4-4.5-1" ] []
+        , Svg.path [ A.d "M4 4l16 16" ] []
+        ]
+
+
+duplicate : Svg msg
+duplicate =
+    icon
+        [ Svg.rect [ A.x "8.5", A.y "8.5", A.width "11", A.height "11", A.rx "1.5" ] []
+        , Svg.path [ A.d "M15.5 5.5H6A1.5 1.5 0 0 0 4.5 7v9.5" ] []
+        ]
+
+
+{-| Alignment against the label. Each icon is a bar on the edge it aligns to and
+two blocks pushed against it, so the direction is readable without the tooltip.
+-}
+alignStart : Svg msg
+alignStart =
+    alignIcon [ Svg.path [ A.d "M4 4v16" ] [], bar 7 6 11, bar 7 13 7 ]
+
+
+alignCentre : Svg msg
+alignCentre =
+    alignIcon [ Svg.path [ A.d "M12 4v16" ] [], bar 6.5 6 11, bar 8.5 13 7 ]
+
+
+alignEnd : Svg msg
+alignEnd =
+    alignIcon [ Svg.path [ A.d "M20 4v16" ] [], bar 6 6 11, bar 10 13 7 ]
+
+
+alignTop : Svg msg
+alignTop =
+    alignIcon [ Svg.path [ A.d "M4 4h16" ] [], column 6 7 11, column 13 7 7 ]
+
+
+alignMiddle : Svg msg
+alignMiddle =
+    alignIcon [ Svg.path [ A.d "M4 12h16" ] [], column 6 6.5 11, column 13 8.5 7 ]
+
+
+alignBottom : Svg msg
+alignBottom =
+    alignIcon [ Svg.path [ A.d "M4 20h16" ] [], column 6 6 11, column 13 10 7 ]
+
+
+alignIcon : List (Svg msg) -> Svg msg
+alignIcon =
+    icon
+
+
+bar : Float -> Float -> Float -> Svg msg
+bar y x width =
+    Svg.rect
+        [ A.x (String.fromFloat x)
+        , A.y (String.fromFloat y)
+        , A.width (String.fromFloat width)
+        , A.height "4.5"
+        , A.rx "1"
+        , A.fill "currentColor"
+        , A.stroke "none"
+        ]
+        []
+
+
+column : Float -> Float -> Float -> Svg msg
+column x y height =
+    Svg.rect
+        [ A.x (String.fromFloat x)
+        , A.y (String.fromFloat y)
+        , A.width "4.5"
+        , A.height (String.fromFloat height)
+        , A.rx "1"
+        , A.fill "currentColor"
+        , A.stroke "none"
+        ]
+        []

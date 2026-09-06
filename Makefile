@@ -1,4 +1,4 @@
-export COMPONENT := tspl
+export COMPONENT := labeler
 
 BINARIES      := $(notdir $(patsubst %/,%,$(wildcard cmd/*/)))
 ARCHITECTURES := amd64 arm64
@@ -14,10 +14,10 @@ TAG_VERSION := $(shell git describe --tags --abbrev=0 --match "$(COMPONENT)/*" 2
 BUILD_TIME  := $(shell date +"%Y-%m-%dT%H:%M")
 COMMITHASH  := $(shell git rev-parse --verify HEAD 2>/dev/null || echo "unknown")
 BUILT_BY    := $(shell whoami)
-LINKER_OPTS := -X github.com/borud/tspl/pkg/appinfo.CommitHash=$(COMMITHASH) \
-	-X github.com/borud/tspl/pkg/appinfo.BuildTime=$(BUILD_TIME) \
-	-X github.com/borud/tspl/pkg/appinfo.TaggedVersion=$(TAG_VERSION) \
-	-X github.com/borud/tspl/pkg/appinfo.BuiltBy=$(BUILT_BY)
+LINKER_OPTS := -X github.com/borud/labeler/pkg/appinfo.CommitHash=$(COMMITHASH) \
+	-X github.com/borud/labeler/pkg/appinfo.BuildTime=$(BUILD_TIME) \
+	-X github.com/borud/labeler/pkg/appinfo.TaggedVersion=$(TAG_VERSION) \
+	-X github.com/borud/labeler/pkg/appinfo.BuiltBy=$(BUILT_BY)
 
 ifeq ($(PACKAGE_CHANNEL),testing)
   VERSION_FLAG := --testing

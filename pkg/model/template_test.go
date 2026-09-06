@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/borud/tspl/pkg/model"
+	"github.com/borud/labeler/pkg/model"
 )
 
 func templateLabel() model.Label {

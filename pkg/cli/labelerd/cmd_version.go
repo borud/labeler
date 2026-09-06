@@ -1,9 +1,9 @@
-package tspld
+package labelerd
 
 import (
 	"fmt"
 
-	"github.com/borud/tspl/pkg/appinfo"
+	"github.com/borud/labeler/pkg/appinfo"
 )
 
 type versionCmd struct{}

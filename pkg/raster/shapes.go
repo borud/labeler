@@ -3,7 +3,7 @@ package raster
 import (
 	"math"
 
-	"github.com/borud/tspl/pkg/model"
+	"github.com/borud/labeler/pkg/model"
 )
 
 // Shape primitives draw in bitmap coordinates and clip at the edges. They test

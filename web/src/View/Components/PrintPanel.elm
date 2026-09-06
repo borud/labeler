@@ -1,17 +1,21 @@
 module View.Components.PrintPanel exposing (view)
 
-{-| Choosing a printer and sending the job.
+{-| The right-hand panel: fields, and where the label goes.
 
-Configured printers and printers discovered on the machine share one dropdown.
-They answer different questions — what this installation is set up to print on,
-versus what is plugged in right now — but at the moment of pressing print the
-user only cares which piece of hardware the label comes out of.
+Fields come first because they change what the preview shows, and the preview is
+the thing being looked at. The destination comes second because it is chosen
+once and then left alone.
+
+A field is any `{{name}}` written into a text, barcode or QR value. There is no
+step for adding one — typing the braces is the step — so this panel lists what
+the label already refers to rather than offering a form for declaring things.
 
 -}
 
 import Api exposing (Destination(..), Device, RemoteData(..))
+import Dict
 import Html exposing (Html, a, button, div, input, label, option, optgroup, p, select, span, text)
-import Html.Attributes as Attr exposing (class, disabled, href, selected, title, type_, value)
+import Html.Attributes as Attr exposing (class, classList, disabled, href, placeholder, selected, title, type_, value)
 import Html.Events exposing (onClick, onInput)
 import Model exposing (Editor, Model)
 import Types exposing (Printer)
@@ -22,23 +26,111 @@ import View.Components.Icons as Icons
 view : Model -> Editor -> Html Msg
 view model editor =
     div [ class "print-panel" ]
-        [ div [ class "sidebar-title" ] [ text "Print" ]
-        , destinations model editor
-        , chosenDetail model editor
-        , copies editor
-        , printButton model editor
-        , dirtyWarning editor
-        , div [ class "print-footer" ]
-            [ a [ class "button", href (Api.tsplUrl editor.label.id) ] [ text "Download TSPL" ]
-            , p [ class "hint" ] [ text "The exact bytes the printer would receive." ]
+        [ div [ class "panel-header" ]
+            [ div [ class "panel-title" ] [ text "Print" ]
+            , p [ class "panel-subtitle" ]
+                [ text "The bitmap sent to the printer is the one in the preview." ]
+            ]
+        , div [ class "panel-body" ]
+            [ fields editor
+            , destination model editor
+            ]
+        , div [ class "panel-foot" ]
+            [ printButton model editor
+            , explanation model editor
             ]
         ]
 
 
-{-| The dropdown of everywhere this label can go.
+
+-- FIELDS
+
+
+fields : Editor -> Html Msg
+fields editor =
+    let
+        slots =
+            Types.slotsIn editor.label
+    in
+    if List.isEmpty slots then
+        div [ class "panel-section" ]
+            [ sectionTitle "Fields" (Just "none yet")
+            , p [ class "hint" ]
+                [ text "Write {{name}} into any text, barcode or QR value and it becomes a field." ]
+            ]
+
+    else
+        div [ class "panel-section" ]
+            [ sectionTitle "Fields" (Just "one object can hold several")
+            , div [ class "field-cards" ] (List.map (fieldCard editor) slots)
+            , declareNotice editor slots
+            ]
+
+
+{-| One field, with the value the preview stands in for it.
+
+The value is a preview value, not the printed one: it exists so the label being
+laid out looks like a label rather than like a page of braces. Saying so on the
+input is cheaper than letting someone discover it at the printer.
+
 -}
-destinations : Model -> Editor -> Html Msg
-destinations model editor =
+fieldCard : Editor -> String -> Html Msg
+fieldCard editor name =
+    div [ class "field-card" ]
+        [ div [ class "field-card-head" ]
+            [ span [ class "field-name mono" ] [ text ("{{" ++ name ++ "}}") ] ]
+        , input
+            [ class "input"
+            , placeholder "Preview value"
+            , value (Maybe.withDefault "" (Dict.get name editor.previewParams))
+            , onInput (SetPreviewParam name)
+            , Attr.attribute "aria-label" ("Preview value for " ++ name)
+            ]
+            []
+        ]
+
+
+{-| Slots the label uses but has not declared.
+
+A declared field carries a default, which is what an unfilled template prints.
+An undeclared one prints as nothing at all, so the difference is worth offering
+to fix rather than leaving to be discovered.
+
+-}
+declareNotice : Editor -> List String -> Html Msg
+declareNotice editor slots =
+    let
+        declared =
+            List.map .name editor.label.params
+
+        missing =
+            List.filter (\name -> not (List.member name declared)) slots
+    in
+    if List.isEmpty missing then
+        text ""
+
+    else
+        div [ class "panel-notice" ]
+            [ p [ class "hint" ]
+                [ text
+                    (case missing of
+                        [ one ] ->
+                            one ++ " is used but not declared, so it has no default."
+
+                        _ ->
+                            String.fromInt (List.length missing) ++ " fields are used but not declared, so they have no defaults."
+                    )
+                ]
+            , button [ class "button", onClick DeclareSlots ] [ text "Declare them" ]
+            ]
+
+
+
+-- WHERE IT GOES
+
+
+destination : Model -> Editor -> Html Msg
+destination model editor =
     let
         configured =
             Api.withDefault [] model.printers
@@ -46,33 +138,48 @@ destinations model editor =
         found =
             Api.withDefault [] editor.devices
     in
-    if List.isEmpty configured && List.isEmpty found then
-        div [ class "print-empty" ]
-            [ p [ class "hint" ] [ text "No printer found or configured." ]
-            , a [ class "button", href "/settings" ] [ text "Add one" ]
-            ]
-
-    else
-        div [ class "field" ]
-            [ label [ class "field-label" ] [ text "Printer" ]
-            , div [ class "field-control" ]
-                [ select
-                    [ class "select"
-                    , onInput SelectDestination
-                    , Attr.attribute "aria-label" "Printer"
-                    ]
-                    (groupOf "Attached now" (List.map (deviceOption editor) found)
-                        ++ groupOf "Configured" (List.map (printerOption editor) configured)
-                    )
+    div [ class "panel-section" ]
+        [ sectionTitle "Destination" Nothing
+        , if List.isEmpty configured && List.isEmpty found then
+            div [ class "panel-notice" ]
+                [ p [ class "hint" ] [ text "No printer found or configured." ]
+                , a [ class "button", href "/settings" ] [ text "Add one" ]
                 ]
-            ]
+
+          else
+            div []
+                [ div [ class "panel-field" ]
+                    [ label [ class "panel-label" ] [ text "Printer" ]
+                    , select
+                        [ class "select"
+                        , onInput SelectDestination
+                        , Attr.attribute "aria-label" "Printer"
+                        ]
+                        (group "Attached now" (List.map (deviceOption editor) found)
+                            ++ group "Configured" (List.map (printerOption editor) configured)
+                        )
+                    ]
+                , chosenDetail model editor
+                , div [ class "panel-field" ]
+                    [ label [ class "panel-label" ] [ text "Copies" ]
+                    , input
+                        [ class "input input-number numeric"
+                        , type_ "number"
+                        , Attr.min "1"
+                        , value editor.copies
+                        , onInput SetCopies
+                        ]
+                        []
+                    ]
+                ]
+        ]
 
 
 {-| Only label a group when there is something in it, and only when both kinds
 are present — a single list of printers does not need a heading over it.
 -}
-groupOf : String -> List (Html Msg) -> List (Html Msg)
-groupOf name options =
+group : String -> List (Html Msg) -> List (Html Msg)
+group name options =
     if List.isEmpty options then
         []
 
@@ -166,23 +273,6 @@ chosen model editor =
                     Nothing
 
 
-copies : Editor -> Html Msg
-copies editor =
-    div [ class "field" ]
-        [ label [ class "field-label" ] [ text "Copies" ]
-        , div [ class "field-control" ]
-            [ input
-                [ class "input input-number"
-                , type_ "number"
-                , Attr.min "1"
-                , value editor.copies
-                , onInput SetCopies
-                ]
-                []
-            ]
-        ]
-
-
 printButton : Model -> Editor -> Html Msg
 printButton model editor =
     button
@@ -200,10 +290,26 @@ unsaved changes would produce something the user is not looking at. Saying so is
 better than a disabled button with no explanation.
 
 -}
-dirtyWarning : Editor -> Html Msg
-dirtyWarning editor =
+explanation : Model -> Editor -> Html Msg
+explanation model editor =
     if editor.dirty then
         p [ class "hint" ] [ text "Save first — the printer prints the saved label." ]
 
-    else
+    else if chosen model editor == Nothing then
         text ""
+
+    else
+        p [ class "hint" ] [ text "Prints the label as shown." ]
+
+
+sectionTitle : String -> Maybe String -> Html Msg
+sectionTitle name aside =
+    div [ class "section-title" ]
+        [ text name
+        , case aside of
+            Just note ->
+                span [ class "section-aside" ] [ text note ]
+
+            Nothing ->
+                text ""
+        ]

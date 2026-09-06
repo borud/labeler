@@ -9,7 +9,7 @@ import (
 
 	"github.com/borud/dbx"
 
-	"github.com/borud/tspl/pkg/model"
+	"github.com/borud/labeler/pkg/model"
 )
 
 // ErrNotFound is returned when a lookup finds nothing. Implementations

@@ -7,7 +7,7 @@ import (
 	imagepng "image/png"
 	"testing"
 
-	"github.com/borud/tspl/pkg/raster"
+	"github.com/borud/labeler/pkg/raster"
 )
 
 func mustNew(t *testing.T, w, h int) *raster.Bitmap {

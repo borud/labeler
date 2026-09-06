@@ -18,9 +18,9 @@ import (
 
 	"github.com/borud/dbx"
 
-	"github.com/borud/tspl/pkg/model"
-	"github.com/borud/tspl/pkg/store"
-	"github.com/borud/tspl/pkg/store/sqlitestore"
+	"github.com/borud/labeler/pkg/model"
+	"github.com/borud/labeler/pkg/store"
+	"github.com/borud/labeler/pkg/store/sqlitestore"
 )
 
 // TestMain silences the migration line dbx logs on every open, which otherwise

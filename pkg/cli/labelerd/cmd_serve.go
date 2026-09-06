@@ -1,4 +1,4 @@
-package tspld
+package labelerd
 
 import (
 	"context"
@@ -9,10 +9,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/borud/tspl/pkg/api"
-	"github.com/borud/tspl/pkg/raster"
-	"github.com/borud/tspl/pkg/store/sqlitestore"
-	"github.com/borud/tspl/pkg/web"
+	"github.com/borud/labeler/pkg/api"
+	"github.com/borud/labeler/pkg/raster"
+	"github.com/borud/labeler/pkg/store/sqlitestore"
+	"github.com/borud/labeler/pkg/web"
 )
 
 // shutdownGrace is how long in-flight requests have to finish when the server

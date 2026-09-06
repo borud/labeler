@@ -1,13 +1,13 @@
-package tspld
+package labelerd
 
 import (
 	"context"
 	"fmt"
 	"os"
 
-	"github.com/borud/tspl/pkg/printer"
-	"github.com/borud/tspl/pkg/raster"
-	"github.com/borud/tspl/pkg/store/sqlitestore"
+	"github.com/borud/labeler/pkg/printer"
+	"github.com/borud/labeler/pkg/raster"
+	"github.com/borud/labeler/pkg/store/sqlitestore"
 )
 
 // renderCmd renders a stored label without going through the server.

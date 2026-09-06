@@ -45,7 +45,7 @@ view editor =
         pixelHeight =
             label.heightDots * editor.scale
     in
-    div [ class "canvas-scroll" ]
+    div [ class "canvas-scroll", Attr.id Update.canvasViewportId ]
         [ div
             -- The rotated stage occupies a different box than it draws in, so
             -- a wrapper of the turned size holds the space and keeps the
@@ -221,7 +221,7 @@ pointerSurface editor =
         -- never promises an operation that a click would not perform.
         , style "cursor" (Model.cursorFor editor)
         , on "mousedown" (pointerDecoder editor.scale PointerDown)
-        , on "mousemove" (pointerDecoder editor.scale PointerMove)
+        , on "mousemove" (movePointerDecoder editor.scale)
         , on "mouseup" (D.succeed PointerUp)
 
         -- A drag that ends outside the canvas must still end. Without this the
@@ -367,6 +367,16 @@ pointerDecoder scale toMsg =
     D.map2 (\x y -> toMsg (x // scale) (y // scale))
         (D.map round (D.field "offsetX" D.float))
         (D.map round (D.field "offsetY" D.float))
+
+
+{-| Movement also carries the Alt key, which suppresses snapping while held.
+-}
+movePointerDecoder : Int -> D.Decoder Msg
+movePointerDecoder scale =
+    D.map3 (\x y alt -> PointerMove (x // scale) (y // scale) alt)
+        (D.map round (D.field "offsetX" D.float))
+        (D.map round (D.field "offsetY" D.float))
+        (D.field "altKey" D.bool)
 
 
 px : Int -> String

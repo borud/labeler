@@ -10,19 +10,21 @@ import Html.Events exposing (onClick)
 import Model exposing (Model)
 import Types exposing (Label, Media)
 import Update exposing (Msg(..))
+import View.Components.AppBar as AppBar
 import View.Components.Remote as Remote
 
 
 view : Model -> Html Msg
 view model =
-    div [ class "browse" ]
-        [ div [ class "browse-header" ]
-            [ h1 [] [ text "Labels" ]
-            , newLabelControls model
-            , div [ class "toolbar-spacer" ] []
-            , a [ class "button", href "/settings" ] [ text "Settings" ]
+    div [ class "page" ]
+        [ AppBar.view model []
+        , div [ class "browse" ]
+            [ div [ class "browse-header" ]
+                [ h1 [] [ text "Labels" ]
+                , newLabelControls model
+                ]
+            , Remote.view model.labels viewLabels
             ]
-        , Remote.view model.labels viewLabels
         ]
 
 
@@ -73,13 +75,27 @@ viewLabels labels =
         ul [ class "label-list" ] (List.map viewLabel labels)
 
 
+millimetres : Label -> String
+millimetres label =
+    let
+        mm dots =
+            String.fromFloat (toFloat (round (Types.dotsToMm dots label.dpi * 10)) / 10)
+    in
+    mm label.widthDots ++ " × " ++ mm label.heightDots
+
+
 viewLabel : Label -> Html Msg
 viewLabel label =
     li [ class "label-list-item" ]
         [ div [ class "label-list-main", onClick (OpenLabel label.id) ]
             [ h2 [ class "label-name" ] [ text label.name ]
             , p [ class "label-meta" ]
-                [ text (String.fromInt label.widthDots ++ " x " ++ String.fromInt label.heightDots ++ " dots")
+                -- Millimetres first: that is the size someone recognises a
+                -- label by. The dot count is the same fact at print resolution
+                -- and belongs after it.
+                [ text (millimetres label ++ " mm")
+                , text " · "
+                , text (String.fromInt label.widthDots ++ " × " ++ String.fromInt label.heightDots ++ " dots")
                 , text " · "
                 , text (String.fromInt (List.length label.objects) ++ " objects")
                 , if label.isTemplate then

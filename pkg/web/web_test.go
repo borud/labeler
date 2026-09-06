@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/borud/tspl/pkg/web"
+	"github.com/borud/labeler/pkg/web"
 )
 
 // frontendDir writes a minimal frontend to a temporary directory.

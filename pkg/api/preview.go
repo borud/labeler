@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/borud/tspl/pkg/model"
-	"github.com/borud/tspl/pkg/raster"
+	"github.com/borud/labeler/pkg/model"
+	"github.com/borud/labeler/pkg/raster"
 )
 
 // previewRequest renders a label the caller is holding, which has not been

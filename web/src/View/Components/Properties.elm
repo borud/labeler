@@ -22,9 +22,12 @@ import Types
     exposing
         ( BarcodeData
         , CardFields
+        , DitherMode(..)
         , EllipseData
         , EmailFields
         , GeoFields
+        , ImageData
+        , ImageFit(..)
         , LineData
         , Object
         , Props(..)
@@ -35,44 +38,48 @@ import Types
         , TextData
         , WiFiFields
         )
-import Update exposing (Msg(..))
+import Svg exposing (Svg)
+import Update exposing (Align(..), Msg(..))
+import View.Components.Icons as Icons
 
 
 view : Model -> Editor -> Html Msg
 view model editor =
     div [ class "properties" ]
-        [ case Model.selectedObject editor of
+        (case Model.selectedObject editor of
             Nothing ->
-                div [ class "properties-empty" ]
+                [ div [ class "properties-empty" ]
                     [ text "Select an object on the label to edit it." ]
+                ]
 
             Just object ->
-                div [ class "properties-groups" ]
-                    (identity object
-                        :: geometry editor object
-                        ++ propsFields model editor object
-                    )
-        ]
+                selected object
+                    :: geometry editor object
+                    :: propsFields model editor object
+                    ++ [ tail editor object ]
+        )
 
 
-{-| The kind and name of the selected object, so the bar always says what is
-being edited even when the fields beside it look similar between kinds.
+{-| What is being edited.
+
+The bar always says this, even when the fields beside it look identical between
+two kinds, because the fields alone do not distinguish a barcode's value from a
+text object's content.
+
 -}
-identity : Object -> Html Msg
-identity object =
-    group (Types.kindOf object.props)
-        [ field "Name"
-            [ input
-                [ class "input"
+selected : Object -> Html Msg
+selected object =
+    segment "Selected"
+        [ div [ class "selected-identity" ]
+            [ span [ class "badge" ] [ text (Types.kindOf object.props) ]
+            , input
+                [ class "input input-name"
                 , value object.name
                 , Attr.placeholder object.id
+                , Attr.attribute "aria-label" "Object name"
                 , onInput (\v -> UpdateSelected (\o -> { o | name = v }))
                 ]
                 []
-            ]
-        , field "Visible"
-            [ checkbox "Shown" (not object.hidden) (\v -> UpdateSelected (\o -> { o | hidden = not v }))
-            , checkbox "Locked" object.locked (\v -> UpdateSelected (\o -> { o | locked = v }))
             ]
         ]
 
@@ -81,44 +88,155 @@ identity object =
 -- GEOMETRY
 
 
-geometry : Editor -> Object -> List (Html Msg)
+{-| Position and size, in millimetres.
+
+Millimetres are what the label is specified in and what the ruler on the desk
+reads, so they are what the fields show. The document underneath stays in dots:
+a millimetre is eight of them at 203 dpi and the conversion truncates, so
+storing millimetres would mean an object nudged one step out and one step back
+did not land where it started. The exact dot figures are in the readout at the
+end of the bar.
+
+-}
+geometry : Editor -> Object -> Html Msg
 geometry editor object =
     let
-        millimetres dots =
-            roundTo 1 (Types.dotsToMm dots editor.label.dpi)
+        dpi =
+            editor.label.dpi
 
         bounds =
             Model.boundsOf editor.sizes object
     in
-    [ group "Position"
-        [ field "X" [ numberInput object.x (\n o -> { o | x = n }) ]
-        , field "Y" [ numberInput object.y (\n o -> { o | y = n }) ]
-        ]
-    , group "Size"
-        (if Model.isContentSized object then
-            -- Width and height are outputs here: the symbol decides them from
-            -- its data and module size. Showing editable boxes would offer
-            -- control that does not exist.
-            [ field "Rendered"
-                [ readOnly (String.fromInt bounds.w ++ " × " ++ String.fromInt bounds.h ++ " dots") ]
-            , field "In mm"
-                [ readOnly (String.fromFloat (millimetres bounds.w) ++ " × " ++ String.fromFloat (millimetres bounds.h)) ]
-            ]
+    segment "Position & size · mm"
+        (micro "X" [ mmInput dpi object.x (\n o -> { o | x = n }) ]
+            :: micro "Y" [ mmInput dpi object.y (\n o -> { o | y = n }) ]
+            :: (if Model.isContentSized object then
+                    -- Width and height are outputs here: the symbol decides
+                    -- them from its data and module size. Showing editable
+                    -- boxes would offer control that does not exist.
+                    [ micro "W" [ readOnly (millimetres dpi bounds.w) ]
+                    , micro "H" [ readOnly (millimetres dpi bounds.h) ]
+                    ]
 
-         else
-            [ field "Width" [ numberInput object.w (\n o -> { o | w = max 1 n }) ]
-            , field "Height" [ numberInput object.h (\n o -> { o | h = max 1 n }) ]
-            , field "In mm"
-                [ readOnly (String.fromFloat (millimetres object.w) ++ " × " ++ String.fromFloat (millimetres object.h)) ]
-            ]
+                else
+                    [ micro "W" [ mmInput dpi object.w (\n o -> { o | w = max 1 n }) ]
+                    , micro "H" [ mmInput dpi object.h (\n o -> { o | h = max 1 n }) ]
+                    ]
+               )
+            ++ [ micro "°" [ rotationSelect object ] ]
         )
-    , group "Rotation"
-        [ field "Angle"
-            [ button [ class "button", onClick RotateSelected ]
-                [ text (String.fromInt (Types.rotationToInt object.rotation) ++ "°") ]
+
+
+{-| Rotation is a choice, not a number.
+
+The renderer places glyphs and bars on the dot grid at right angles only. An
+angle box would accept 37 and then quietly print 0, so the control offers the
+four angles that exist.
+
+-}
+rotationSelect : Object -> Html Msg
+rotationSelect object =
+    select
+        [ class "select select-narrow"
+        , Attr.attribute "aria-label" "Rotation"
+        , onInput
+            (\v ->
+                UpdateSelected
+                    (\o -> { o | rotation = Types.rotationFromInt (Maybe.withDefault 0 (String.toInt v)) })
+            )
+        ]
+        (List.map
+            (\r ->
+                option
+                    [ value (String.fromInt (Types.rotationToInt r))
+                    , Attr.selected (r == object.rotation)
+                    ]
+                    [ text (String.fromInt (Types.rotationToInt r)) ]
+            )
+            [ Types.Rotate0, Types.Rotate90, Types.Rotate180, Types.Rotate270 ]
+        )
+
+
+
+-- ACTIONS AND READOUT
+
+
+{-| The end of the bar, pinned.
+
+A text object carries more controls than fit across a laptop, so the bar
+scrolls. Deleting and aligning are among the most used things on it and must not
+be the first things to scroll out of reach, so they and the readout stay against
+the right edge while the fields slide underneath.
+
+-}
+tail : Editor -> Object -> Html Msg
+tail editor object =
+    div [ class "properties-tail" ]
+        [ actions
+        , resolution editor object
+        ]
+
+
+{-| Align against the label, copy, and remove.
+
+These act on the selection, so they belong beside the selection's fields rather
+than in the bar at the top, which is about the document.
+
+-}
+actions : Html Msg
+actions =
+    div [ class "segment segment-untitled segment-actions" ]
+        [ div [ class "segment-title" ] [ text "" ]
+        , div [ class "segment-body" ]
+            [ div [ class "action-row" ]
+                [ iconButton Icons.alignStart "Align left" (AlignSelected AlignStart)
+                , iconButton Icons.alignCentre "Centre across" (AlignSelected AlignCentre)
+                , iconButton Icons.alignEnd "Align right" (AlignSelected AlignEnd)
+                , iconButton Icons.alignTop "Align top" (AlignSelected AlignTop)
+                , iconButton Icons.alignMiddle "Centre down" (AlignSelected AlignMiddle)
+                , iconButton Icons.alignBottom "Align bottom" (AlignSelected AlignBottom)
+                , span [ class "action-gap" ] []
+                , iconButton Icons.raise "Bring forward" RaiseSelected
+                , iconButton Icons.lower "Send back" LowerSelected
+                , iconButton Icons.duplicate "Duplicate" DuplicateSelected
+                , dangerIconButton Icons.delete "Delete" DeleteSelected
+                ]
             ]
         ]
-    ]
+
+
+{-| Where the object actually lands on the head, in dots.
+
+Everything else in the bar is rounded millimetres. This is the number the
+printer works in, and it is the one to read when something is a dot off.
+
+-}
+resolution : Editor -> Object -> Html Msg
+resolution editor object =
+    let
+        bounds =
+            Model.boundsOf editor.sizes object
+    in
+    segment "Print resolution"
+        [ div [ class "readout" ]
+            [ div [ class "readout-main numeric" ]
+                [ text (String.fromInt bounds.w ++ " × " ++ String.fromInt bounds.h ++ " dots") ]
+            , div [ class "readout-sub numeric" ]
+                [ text ("origin " ++ String.fromInt bounds.x ++ ", " ++ String.fromInt bounds.y) ]
+            ]
+        ]
+
+
+iconButton : Svg Msg -> String -> Msg -> Html Msg
+iconButton glyph name msg =
+    button [ class "icon-button", onClick msg, title name, Attr.attribute "aria-label" name ] [ glyph ]
+
+
+dangerIconButton : Svg Msg -> String -> Msg -> Html Msg
+dangerIconButton glyph name msg =
+    button
+        [ class "icon-button icon-button-danger", onClick msg, title name, Attr.attribute "aria-label" name ]
+        [ glyph ]
 
 
 
@@ -140,8 +258,8 @@ propsFields model editor object =
         Ellipse data ->
             ellipseFields data
 
-        Image _ ->
-            [ group "Image" [ p [ class "hint" ] [ text "Replace the image data to change it." ] ] ]
+        Image data ->
+            imageFields data
 
         Barcode data ->
             barcodeFields model data
@@ -157,7 +275,7 @@ textFields model editor object data =
             UpdateSelected (mapText f)
     in
     [ group "Content"
-        [ field "Text"
+        [ field "Text — also takes {{fields}}"
             [ textarea
                 [ class "input input-multiline"
                 , value data.content
@@ -209,17 +327,6 @@ textFields model editor object data =
                 , title "A thermal printer has no grey, so this trades smoother curves against crisper stems."
                 ]
                 (List.map (smoothingOption data.smoothing) Types.allSmoothings)
-            ]
-        , field ""
-            [ span [ class "hint" ]
-                [ text
-                    (if data.wrap then
-                        "Text rewraps as you resize the box."
-
-                     else
-                        "Turn on Reflow and text rewraps as the box narrows."
-                    )
-                ]
             ]
         ]
     ]
@@ -283,8 +390,6 @@ lineFields data =
                 , option [ value "bl-tr", Attr.selected (data.direction == Types.BottomLeftToTopRight) ] [ text "↗ up" ]
                 ]
             ]
-        , field ""
-            [ span [ class "hint" ] [ text "A box no taller than the line draws a straight rule." ] ]
         ]
     ]
 
@@ -302,19 +407,114 @@ ellipseFields data =
     ]
 
 
+{-| An image is reduced to one bit before it prints, and how that reduction is
+done is the whole difference between a photograph and a silhouette.
+
+Dithering trades a grey it cannot print for a texture it can, which is right for
+a photograph and wrong for a line drawing — dithering a logo puts speckle into
+what was a clean edge. The threshold is what the choice comes down to when
+dithering is off, so it only appears then.
+
+-}
+imageFields : ImageData -> List (Html Msg)
+imageFields data =
+    let
+        set f =
+            UpdateSelected (mapImage f)
+    in
+    [ group "Image"
+        [ field "Fit"
+            [ select [ class "select", onInput (\v -> set (\d -> { d | fit = fitFrom v })) ]
+                (List.map (fitOption data.fit) [ Types.FitContain, Types.FitCover, Types.FitStretch ])
+            ]
+        , field "Reduction"
+            [ select
+                [ class "select"
+                , title "A thermal printer has no grey. Dithering trades it for texture, which suits photographs and spoils line art."
+                , onInput (\v -> set (\d -> { d | dither = ditherFrom v }))
+                ]
+                (List.map (ditherOption data.dither)
+                    [ Types.DitherFloydSteinberg, Types.DitherThreshold ]
+                )
+            ]
+        , if data.dither == Types.DitherThreshold then
+            field "Threshold"
+                [ intInput data.threshold (\n -> set (\d -> { d | threshold = clamp 1 254 n })) ]
+
+          else
+            text ""
+        , field "Ink" [ checkbox "Invert" data.invert (\v -> set (\d -> { d | invert = v })) ]
+        ]
+    ]
+
+
+fitOption : ImageFit -> ImageFit -> Html Msg
+fitOption current fit =
+    option [ value (Types.imageFitToString fit), Attr.selected (fit == current) ]
+        [ text
+            (case fit of
+                Types.FitContain ->
+                    "Fit inside"
+
+                Types.FitCover ->
+                    "Fill and crop"
+
+                Types.FitStretch ->
+                    "Stretch"
+            )
+        ]
+
+
+fitFrom : String -> ImageFit
+fitFrom name =
+    case name of
+        "cover" ->
+            Types.FitCover
+
+        "stretch" ->
+            Types.FitStretch
+
+        _ ->
+            Types.FitContain
+
+
+ditherOption : DitherMode -> DitherMode -> Html Msg
+ditherOption current mode =
+    option [ value (Types.ditherToString mode), Attr.selected (mode == current) ]
+        [ text
+            (case mode of
+                Types.DitherFloydSteinberg ->
+                    "Dither"
+
+                Types.DitherThreshold ->
+                    "Threshold"
+            )
+        ]
+
+
+ditherFrom : String -> DitherMode
+ditherFrom name =
+    case name of
+        "threshold" ->
+            Types.DitherThreshold
+
+        _ ->
+            Types.DitherFloydSteinberg
+
+
 barcodeFields : Model -> BarcodeData -> List (Html Msg)
 barcodeFields model data =
     let
         set f =
             UpdateSelected (mapBarcode f)
     in
-    [ group "Barcode"
-        [ field "Symbology"
+    [ group "Encoded data"
+        [ field "Value — also takes {{fields}}"
+            [ input [ class "input", value data.data, onInput (\v -> set (\d -> { d | data = v })) ] [] ]
+        , field "Symbology"
             [ select [ class "select", onInput (\v -> set (\d -> { d | symbology = symbologyFrom v })) ]
                 (List.map (symbologyOption data.symbology) Types.allSymbologies)
             ]
-        , field "Data"
-            [ input [ class "input", value data.data, onInput (\v -> set (\d -> { d | data = v })) ] [] ]
         , field "Module"
             [ intInput data.moduleDots (\n -> set (\d -> { d | moduleDots = clamp 1 10 n }))
             , span [ class "unit" ] [ text "dots" ]
@@ -328,8 +528,6 @@ barcodeFields model data =
                     |> List.map (\family -> option [ value family, Attr.selected (family == data.font) ] [ text family ])
                 )
             ]
-        , field ""
-            [ span [ class "hint" ] [ text "Drag a corner to change the module size." ] ]
         ]
     ]
 
@@ -383,9 +581,15 @@ contentFields content set =
 
         WebAddress value ->
             [ field "Address"
-                [ input [ class "input", Attr.value value, Attr.placeholder "example.com/page", onInput (\v -> set (always (WebAddress v))) ] [] ]
-            , field ""
-                [ span [ class "hint" ] [ text "https:// is added if you leave it out." ] ]
+                [ input
+                    [ class "input"
+                    , Attr.value value
+                    , Attr.placeholder "example.com/page"
+                    , title "https:// is added if you leave it out."
+                    , onInput (\v -> set (always (WebAddress v)))
+                    ]
+                    []
+                ]
             ]
 
         PhoneNumber value ->
@@ -428,8 +632,6 @@ contentFields content set =
                 ]
             , field "Hidden"
                 [ checkbox "Hidden network" fields.hidden (\v -> set (always (WiFiNetwork { fields | hidden = v }))) ]
-            , field ""
-                [ span [ class "hint" ] [ text "Leave the password blank for an open network." ] ]
             ]
 
         Location fields ->
@@ -521,6 +723,16 @@ mapEllipse f object =
             object
 
 
+mapImage : (ImageData -> ImageData) -> Object -> Object
+mapImage f object =
+    case object.props of
+        Image data ->
+            { object | props = Image (f data) }
+
+        _ ->
+            object
+
+
 mapBarcode : (BarcodeData -> BarcodeData) -> Object -> Object
 mapBarcode f object =
     case object.props of
@@ -545,31 +757,97 @@ mapQr f object =
 -- FIELD HELPERS
 
 
+{-| One titled division of the bar.
+
+The title is what makes a row of unlabelled boxes readable: X, Y, W and H mean
+nothing without "position and size" over them, and the same four letters appear
+again under other headings elsewhere in the application.
+
+-}
+segment : String -> List (Html Msg) -> Html Msg
+segment name controls =
+    div [ classList [ ( "segment", True ), ( "segment-untitled", name == "" ) ] ]
+        [ div [ class "segment-title" ] [ text name ]
+        , div [ class "segment-body" ] controls
+        ]
+
+
+{-| A titled segment for the per-kind fields.
+
+The one holding the object's own value is marked so it takes whatever width is
+left over: the value is what is being edited, and on the design's bar it is the
+widest field by a long way.
+
+-}
 group : String -> List (Html Msg) -> Html Msg
-group name fields =
-    div [ class "group" ]
-        [ div [ class "group-title" ] [ text name ]
-        , div [ class "group-fields" ] fields
+group name controls =
+    div
+        [ classList
+            [ ( "segment", True )
+            , ( "segment-content", List.member name [ "Content", "Encoded data" ] )
+            ]
+        ]
+        [ div [ class "segment-title" ] [ text name ]
+        , div [ class "segment-body" ] controls
+        ]
+
+
+{-| A single control under its own very small label.
+-}
+micro : String -> List (Html Msg) -> Html Msg
+micro name controls =
+    div [ classList [ ( "micro", True ), ( "micro-unlabelled", name == "" ) ] ]
+        [ label [ class "micro-label" ] [ text name ]
+        , div [ class "micro-control" ] controls
         ]
 
 
 field : String -> List (Html Msg) -> Html Msg
-field name controls =
-    div [ classList [ ( "field", True ), ( "field-unlabelled", name == "" ) ] ]
-        [ label [ class "field-label" ] [ text name ]
-        , div [ class "field-control" ] controls
-        ]
+field =
+    micro
 
 
 readOnly : String -> Html Msg
 readOnly content =
-    span [ class "field-readonly" ] [ text content ]
+    span [ class "field-readonly numeric" ] [ text content ]
+
+
+millimetres : Int -> Int -> String
+millimetres dpi dots =
+    String.fromFloat (roundTo 1 (Types.dotsToMm dots dpi))
+
+
+{-| A length in millimetres, stored in dots.
+
+The field is only rewritten from the model when the value it would show differs
+from what was typed, which is what stops "1.05" collapsing to "1.1" under the
+cursor while the user is still adding digits.
+
+-}
+mmInput : Int -> Int -> (Int -> Object -> Object) -> Html Msg
+mmInput dpi current apply =
+    input
+        [ class "input input-number numeric"
+        , type_ "number"
+        , step "0.1"
+        , value (millimetres dpi current)
+        , onInput
+            (\v ->
+                case String.toFloat v of
+                    Just mm ->
+                        UpdateSelected (\o -> apply (Types.mmToDots mm dpi) o)
+
+                    Nothing ->
+                        NoOp
+            )
+        ]
+        []
 
 
 numberInput : Int -> (Int -> Object -> Object) -> Html Msg
 numberInput current apply =
     input
-        [ class "input input-number"
+        [ class "input input-number numeric"
         , type_ "number"
         , value (String.fromInt current)
         , onInput (\v -> UpdateSelected (\o -> apply (Maybe.withDefault current (String.toInt v)) o))

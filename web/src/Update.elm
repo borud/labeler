@@ -1,17 +1,34 @@
-module Update exposing (Msg(..), init, update)
+module Update exposing (Align(..), Msg(..), canvasViewportId, init, update, subscriptions)
 
 {-| State transitions.
 -}
 
 import Api exposing (RemoteData(..))
 import Browser
+import Browser.Dom as Dom
+import Browser.Events
 import Browser.Navigation as Nav
 import Dict
+import File exposing (File)
+import File.Select as Select
 import Http
+import Json.Decode as D
 import Model exposing (DragMode(..), Editor, Model, NoticeKind(..), Page(..))
 import Route
+import Task
 import Types exposing (Label, Media, Object, ObjectId, Printer, Props(..))
 import Url exposing (Url)
+
+
+{-| Where an object is put when it is aligned against the label.
+-}
+type Align
+    = AlignStart
+    | AlignCentre
+    | AlignEnd
+    | AlignTop
+    | AlignMiddle
+    | AlignBottom
 
 
 type Msg
@@ -34,18 +51,30 @@ type Msg
     | Save
     | Saved (Result Http.Error Label)
     | AddObject Props
+    | ChooseImage
+    | GotImageFile File
+    | GotImageUrl String
     | DeleteSelected
     | RotateSelected
     | SelectObject (Maybe ObjectId)
     | RaiseSelected
     | LowerSelected
     | SetScale Int
+    | ZoomBy Int
+    | ZoomFit
+    | GotCanvasBox (Result Dom.Error Dom.Element)
     | RotateView
+    | ToggleSnap
+    | SetGrid String
+    | NudgeSelected Int Int
+    | DuplicateSelected
+    | AlignSelected Align
+    | ToggleHidden ObjectId
     | SetLabelName String
     | UpdateSelected (Object -> Object)
       -- pointer
     | PointerDown Int Int
-    | PointerMove Int Int
+    | PointerMove Int Int Bool
     | PointerUp
     | PointerLeave
     | EditTextAt Int Int
@@ -218,6 +247,33 @@ update msg model =
             , Cmd.none
             )
 
+        ChooseImage ->
+            ( model, Select.file [ "image/png", "image/jpeg", "image/gif", "image/webp" ] GotImageFile )
+
+        GotImageFile file ->
+            ( model, File.toUrl file |> Task.perform GotImageUrl )
+
+        GotImageUrl dataUrl ->
+            touched
+                ( Model.mapEditor
+                    (addObject
+                        (Image
+                            { data = dataUrl
+                            , fit = Types.FitContain
+
+                            -- Floyd-Steinberg by default: a photograph
+                            -- thresholded is a silhouette, and a line drawing
+                            -- dithered is still a line drawing.
+                            , dither = Types.DitherFloydSteinberg
+                            , threshold = 128
+                            , invert = False
+                            }
+                        )
+                    )
+                    model
+                , Cmd.none
+                )
+
         AddObject props ->
             touched ( Model.mapEditor (addObject props) model, Cmd.none )
 
@@ -237,7 +293,69 @@ update msg model =
             touched ( Model.mapEditor (reorder -1) model, Cmd.none )
 
         SetScale scale ->
-            requestRender (Model.mapEditor (\e -> { e | scale = scale }) model)
+            requestRender (Model.mapEditor (\e -> { e | scale = clampScale scale }) model)
+
+        ZoomBy delta ->
+            requestRender (Model.mapEditor (\e -> { e | scale = clampScale (e.scale + delta) }) model)
+
+        ZoomFit ->
+            ( model, Dom.getElement canvasViewportId |> Task.attempt GotCanvasBox )
+
+        GotCanvasBox (Ok box) ->
+            case Model.editorOf model of
+                Just editor ->
+                    requestRender (Model.mapEditor (\e -> { e | scale = fitScale editor box }) model)
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        GotCanvasBox (Err _) ->
+            -- The canvas is not on screen. Nothing to fit to, and nothing worth
+            -- telling the user about.
+            ( model, Cmd.none )
+
+        ToggleSnap ->
+            ( Model.mapEditor (\e -> { e | snap = not e.snap }) model, Cmd.none )
+
+        SetGrid step ->
+            case String.toFloat step of
+                Just mm ->
+                    ( Model.mapEditor (\e -> { e | gridMm = mm }) model, Cmd.none )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        NudgeSelected stepsX stepsY ->
+            case Model.editorOf model of
+                Just editor ->
+                    touched
+                        ( Model.mapEditor
+                            (mapSelected (Model.nudge editor.gridMm editor.label.dpi stepsX stepsY))
+                            model
+                        , Cmd.none
+                        )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        DuplicateSelected ->
+            case Model.editorOf model |> Maybe.andThen Model.selectedObject of
+                Just object ->
+                    touched ( Model.mapEditor (duplicate object) model, Cmd.none )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        AlignSelected edge ->
+            touched ( Model.mapEditor (alignSelected edge) model, Cmd.none )
+
+        ToggleHidden id ->
+            touched
+                ( Model.mapEditor
+                    (\e -> { e | label = mapObjects (List.map (applyTo id (\o -> { o | hidden = not o.hidden }))) e.label })
+                    model
+                , Cmd.none
+                )
 
         RotateView ->
             -- A view change only: no render is needed, because the pixels are
@@ -256,18 +374,21 @@ update msg model =
             ( Model.mapEditor (startDrag x y) model, Cmd.none )
                 |> leaveEditingUnless x y
 
-        PointerMove x y ->
+        PointerMove x y alt ->
             case Model.editorOf model |> Maybe.andThen .drag of
                 Nothing ->
                     -- Not dragging: track what is under the pointer so the
-                    -- cursor can say what a press would do.
-                    ( Model.mapEditor (\e -> { e | hover = Model.hoverAt e x y }) model, Cmd.none )
+                    -- cursor can say what a press would do, and so the status
+                    -- bar can say where it is.
+                    ( Model.mapEditor (\e -> { e | hover = Model.hoverAt e x y, pointer = Just ( x, y ) }) model
+                    , Cmd.none
+                    )
 
                 Just _ ->
                     -- Render during the drag, not just at the end of it. With
                     -- one render in flight at a time this costs nothing when
                     -- the machine cannot keep up.
-                    requestRender (Model.mapEditor (continueDrag x y) model)
+                    requestRender (Model.mapEditor (continueDrag x y alt) model)
 
         PointerUp ->
             case Model.editorOf model |> Maybe.andThen .drag of
@@ -282,10 +403,10 @@ update msg model =
             -- must stop claiming there is something under it.
             case Model.editorOf model |> Maybe.andThen .drag of
                 Nothing ->
-                    ( Model.mapEditor (\e -> { e | hover = Model.HoverNothing }) model, Cmd.none )
+                    ( Model.mapEditor (\e -> { e | hover = Model.HoverNothing, pointer = Nothing }) model, Cmd.none )
 
                 Just _ ->
-                    touched ( Model.mapEditor (\e -> { e | hover = Model.HoverNothing }) (Model.mapEditor endDrag model), Cmd.none )
+                    touched ( Model.mapEditor (\e -> { e | hover = Model.HoverNothing, pointer = Nothing }) (Model.mapEditor endDrag model), Cmd.none )
 
         EditTextAt x y ->
             case Model.editorOf model |> Maybe.andThen (\e -> Model.textAt e x y) of
@@ -612,7 +733,7 @@ requestRender model =
 
             else
                 ( Model.mapEditor (\e -> { e | rendering = True, renderPending = False }) model
-                , Api.preview editor.label editor.scale editor.previewParams Rendered
+                , Api.preview editor.label editor.scale (Model.previewValues editor) Rendered
                 )
 
 
@@ -744,8 +865,16 @@ startDrag x y editor =
                     { editor | selected = Nothing, drag = Nothing }
 
 
-continueDrag : Int -> Int -> Editor -> Editor
-continueDrag x y editor =
+{-| Continue a drag, snapping unless the user is holding Alt.
+
+Snapping is applied to the object rather than to the pointer so that grabbing a
+box anywhere still lands its edge on the grid. Holding Alt suppresses it for as
+long as it is held, which is the only way to place something deliberately
+off-grid without turning snapping off and back on again.
+
+-}
+continueDrag : Int -> Int -> Bool -> Editor -> Editor
+continueDrag x y alt editor =
     case editor.drag of
         Nothing ->
             editor
@@ -754,8 +883,21 @@ continueDrag x y editor =
             let
                 moved =
                     Model.applyDrag drag x y
+                        |> snapping editor alt
             in
-            { editor | label = mapObjects (List.map (applyTo drag.objectId (always moved))) editor.label }
+            { editor
+                | label = mapObjects (List.map (applyTo drag.objectId (always moved))) editor.label
+                , pointer = Just ( x, y )
+            }
+
+
+snapping : Editor -> Bool -> Object -> Object
+snapping editor alt object =
+    if editor.snap && not alt then
+        Model.snapObject editor.gridMm editor.label.dpi object
+
+    else
+        object
 
 
 endDrag : Editor -> Editor
@@ -787,6 +929,203 @@ keepFrom png frames =
 
 
 -- CONSTRUCTION
+
+
+
+{-| An identifier no object in the label is using.
+
+Counting the objects is not enough: deleting the first of two and adding a third
+would hand out the surviving one's name. Walking up until the name is free costs
+nothing at these sizes and cannot collide.
+
+-}
+freshId : String -> Label -> String
+freshId kind label =
+    let
+        taken id =
+            List.any (\o -> o.id == id) label.objects
+
+        try n =
+            let
+                candidate =
+                    "obj-" ++ String.fromInt n ++ "-" ++ kind
+            in
+            if taken candidate then
+                try (n + 1)
+
+            else
+                candidate
+    in
+    try (List.length label.objects + 1)
+
+
+{-| Copy an object, offset by one grid step so the copy is visible and grabbable
+rather than exactly on top of the original.
+-}
+duplicate : Object -> Editor -> Editor
+duplicate object editor =
+    let
+        step =
+            max 1 (round (editor.gridMm * toFloat editor.label.dpi / 25.4))
+
+        copy =
+            { object
+                | id = freshId (Types.kindOf object.props) editor.label
+                , x = object.x + step
+                , y = object.y + step
+            }
+    in
+    { editor
+        | label = mapObjects (\objects -> objects ++ [ copy ]) editor.label
+        , selected = Just copy.id
+    }
+
+
+{-| Put the selected object against an edge or centre line of the label.
+
+The object's rendered size is used rather than its declared one, because a
+barcode's box and the bars it draws are not the same rectangle and aligning the
+box would leave the bars visibly off.
+
+-}
+alignSelected : Align -> Editor -> Editor
+alignSelected edge editor =
+    let
+        label =
+            editor.label
+
+        place object =
+            let
+                b =
+                    Model.boundsOf editor.sizes object
+            in
+            case edge of
+                AlignStart ->
+                    { object | x = object.x - b.x }
+
+                AlignCentre ->
+                    { object | x = object.x - b.x + (label.widthDots - b.w) // 2 }
+
+                AlignEnd ->
+                    { object | x = object.x - b.x + label.widthDots - b.w }
+
+                AlignTop ->
+                    { object | y = object.y - b.y }
+
+                AlignMiddle ->
+                    { object | y = object.y - b.y + (label.heightDots - b.h) // 2 }
+
+                AlignBottom ->
+                    { object | y = object.y - b.y + label.heightDots - b.h }
+    in
+    mapSelected place editor
+
+
+{-| Zoom is a whole number of screen pixels per printer dot.
+
+Fractional zoom would resample the bitmap and put grey along every edge, which
+is the one thing the preview must never show: the printer has no grey.
+
+-}
+clampScale : Int -> Int
+clampScale scale =
+    clamp 1 16 scale
+
+
+{-| The largest whole zoom at which the label fits the space it is shown in.
+-}
+fitScale : Editor -> Dom.Element -> Int
+fitScale editor box =
+    let
+        margin =
+            48
+
+        across =
+            if Types.swapsAxes editor.viewRotation then
+                editor.label.heightDots
+
+            else
+                editor.label.widthDots
+
+        down =
+            if Types.swapsAxes editor.viewRotation then
+                editor.label.widthDots
+
+            else
+                editor.label.heightDots
+
+        fits available dots =
+            floor ((available - margin) / toFloat (max 1 dots))
+    in
+    clampScale (min (fits box.element.width across) (fits box.element.height down))
+
+
+{-| The scrolling area the canvas sits in. Fit measures this element.
+-}
+canvasViewportId : String
+canvasViewportId =
+    "canvas-viewport"
+
+
+{-| Arrow keys nudge the selection by one grid step, or five with Shift.
+
+The listener is on the document because the canvas is a drawing surface with
+nothing focusable in it, so there is no element that would otherwise receive the
+key. Typing is excluded by looking at what the event was aimed at: a nudge that
+fires while someone is editing a text field would move the object out from under
+them mid-word.
+
+-}
+subscriptions : Model -> Sub Msg
+subscriptions model =
+    case Model.editorOf model of
+        Just editor ->
+            if editor.editing == Nothing then
+                Browser.Events.onKeyDown arrowDecoder
+
+            else
+                Sub.none
+
+        Nothing ->
+            Sub.none
+
+
+arrowDecoder : D.Decoder Msg
+arrowDecoder =
+    D.map3 (\key shift typing -> ( key, shift, typing ))
+        (D.field "key" D.string)
+        (D.field "shiftKey" D.bool)
+        (D.oneOf [ D.at [ "target", "tagName" ] D.string, D.succeed "" ])
+        |> D.andThen
+            (\( key, shift, tag ) ->
+                if List.member tag [ "INPUT", "TEXTAREA", "SELECT" ] then
+                    D.fail "typing"
+
+                else
+                    let
+                        steps =
+                            if shift then
+                                5
+
+                            else
+                                1
+                    in
+                    case key of
+                        "ArrowLeft" ->
+                            D.succeed (NudgeSelected -steps 0)
+
+                        "ArrowRight" ->
+                            D.succeed (NudgeSelected steps 0)
+
+                        "ArrowUp" ->
+                            D.succeed (NudgeSelected 0 -steps)
+
+                        "ArrowDown" ->
+                            D.succeed (NudgeSelected 0 steps)
+
+                        _ ->
+                            D.fail "not an arrow"
+            )
 
 
 mapObjects : (List Object -> List Object) -> Label -> Label
@@ -912,7 +1251,7 @@ defaultObject : Props -> Label -> Object
 defaultObject props label =
     let
         id =
-            "obj-" ++ String.fromInt (List.length label.objects + 1) ++ "-" ++ Types.kindOf props
+            freshId (Types.kindOf props) label
 
         ( w, h ) =
             defaultSize props label

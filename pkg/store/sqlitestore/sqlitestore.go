@@ -15,7 +15,7 @@ import (
 
 	_ "modernc.org/sqlite" // register the sqlite driver
 
-	"github.com/borud/tspl/pkg/store"
+	"github.com/borud/labeler/pkg/store"
 )
 
 //go:embed migrations/*.sql

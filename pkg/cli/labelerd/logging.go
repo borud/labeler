@@ -1,4 +1,4 @@
-package tspld
+package labelerd
 
 import (
 	"log/slog"

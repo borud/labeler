@@ -22,7 +22,7 @@ import (
 	"github.com/borud/xprinter/pkg/tspl"
 	"github.com/borud/xprinter/pkg/xprinter"
 
-	"github.com/borud/tspl/pkg/model"
+	"github.com/borud/labeler/pkg/model"
 )
 
 // Device is a printer that discovery found.

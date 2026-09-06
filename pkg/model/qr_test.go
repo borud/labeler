@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/borud/tspl/pkg/model"
+	"github.com/borud/labeler/pkg/model"
 )
 
 func TestQRPayloadByKind(t *testing.T) {

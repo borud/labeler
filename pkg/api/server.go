@@ -10,9 +10,9 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/borud/tspl/pkg/printer"
-	"github.com/borud/tspl/pkg/raster"
-	"github.com/borud/tspl/pkg/store"
+	"github.com/borud/labeler/pkg/printer"
+	"github.com/borud/labeler/pkg/raster"
+	"github.com/borud/labeler/pkg/store"
 )
 
 // Server holds everything the handlers need.

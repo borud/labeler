@@ -47,6 +47,104 @@ suite =
         , reordering
         , inPlaceEditing
         , viewRotation
+        , snapping
+        , nudging
+        ]
+
+
+{-| Grid snapping, in dots, from a grid stated in millimetres.
+
+At 203 dpi one millimetre is 7.99 dots, which rounds to 8. Every expectation
+here is a multiple of that step, because the point of snapping is that two
+objects snapped to the same grid line up exactly rather than nearly.
+
+-}
+snapping : Test
+snapping =
+    describe "snapping to the grid"
+        [ test "rounds position and size to the nearest step" <|
+            \_ ->
+                Model.snapObject 1 203 (box "a" 11 20 100 53)
+                    |> Expect.equal (box "a" 8 24 104 56)
+        , test "leaves something already on the grid alone" <|
+            \_ ->
+                Model.snapObject 1 203 (box "a" 16 24 96 56)
+                    |> Expect.equal (box "a" 16 24 96 56)
+        , test "a coarser grid rounds further" <|
+            -- 5 mm is 40 dots. A width of 100 is exactly between 80 and 120,
+            -- and a tie rounds up.
+            \_ ->
+                Model.snapObject 5 203 (box "a" 11 20 100 53)
+                    |> Expect.equal (box "a" 0 40 120 40)
+        , test "never snaps below one dot, however fine the grid" <|
+            -- A grid finer than the print resolution can only pretend to place
+            -- things the head cannot.
+            \_ ->
+                Model.snapObject 0.01 203 (box "a" 11 21 101 53)
+                    |> Expect.equal (box "a" 11 21 101 53)
+        , test "keeps the size of a content-sized object" <|
+            -- A barcode's width belongs to its data, not to the box the user
+            -- drew, so snapping may move it but must not resize it.
+            \_ ->
+                let
+                    code =
+                        { id = "c"
+                        , name = ""
+                        , x = 11
+                        , y = 20
+                        , w = 101
+                        , h = 53
+                        , rotation = Rotate0
+                        , locked = False
+                        , hidden = False
+                        , props =
+                            Barcode
+                                { symbology = Types.Code128
+                                , data = "1234"
+                                , moduleDots = 2
+                                , showText = False
+                                , font = "sans"
+                                , sizePt = 8
+                                }
+                        }
+                in
+                Model.snapObject 1 203 code
+                    |> (\o -> ( o.x, o.y, ( o.w, o.h ) ))
+                    |> Expect.equal ( 8, 24, ( 101, 53 ) )
+        , test "a size is never snapped away to nothing" <|
+            \_ ->
+                Model.snapObject 5 203 (box "a" 0 0 3 3)
+                    |> (\o -> ( o.w, o.h ))
+                    |> Expect.equal ( 4, 4 )
+        ]
+
+
+{-| Nudging moves by whole grid steps, which is what lets it be undone by
+nudging back: anything that rounded on the way would not return.
+-}
+nudging : Test
+nudging =
+    describe "nudging with the arrow keys"
+        [ test "moves one step" <|
+            \_ ->
+                Model.nudge 1 203 1 0 (box "a" 16 24 100 50)
+                    |> (\o -> ( o.x, o.y ))
+                    |> Expect.equal ( 24, 24 )
+        , test "out and back returns exactly where it started" <|
+            \_ ->
+                let
+                    start =
+                        box "a" 13 27 100 50
+                in
+                start
+                    |> Model.nudge 1 203 3 -2
+                    |> Model.nudge 1 203 -3 2
+                    |> Expect.equal start
+        , test "shift-sized steps are five of them" <|
+            \_ ->
+                Model.nudge 1 203 0 5 (box "a" 16 24 100 50)
+                    |> .y
+                    |> Expect.equal (24 + 5 * 8)
         ]
 
 

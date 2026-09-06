@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/borud/tspl/pkg/model"
+	"github.com/borud/labeler/pkg/model"
 )
 
 func TestUnixTimeRoundTrip(t *testing.T) {

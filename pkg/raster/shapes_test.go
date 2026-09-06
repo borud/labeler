@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/borud/tspl/pkg/model"
-	"github.com/borud/tspl/pkg/raster"
+	"github.com/borud/labeler/pkg/model"
+	"github.com/borud/labeler/pkg/raster"
 )
 
 // render draws a bitmap as text, one character per dot, so that failures show

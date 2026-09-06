@@ -41,6 +41,7 @@ module Types exposing
     , decodeLabel
     , decodeMedia
     , decodePrinter
+    , ditherToString
     , dotsToMm
     , encodeLabel
     , encodeMedia
@@ -48,8 +49,11 @@ module Types exposing
     , kindOf
     , mmToDots
     , nextRotation
+    , rotationFromInt
     , rotationToInt
     , slotsIn
+    , hasSlot
+    , imageFitToString
     , swapsAxes
     , symbologyToString
     )
@@ -748,6 +752,13 @@ slotsIn label =
     label.objects
         |> List.concatMap (bindableText >> slotNames)
         |> dedupe
+
+
+{-| Whether this object's content carries a {{slot}}.
+-}
+hasSlot : Object -> Bool
+hasSlot object =
+    not (List.isEmpty (slotNames (bindableText object)))
 
 
 bindableText : Object -> String
