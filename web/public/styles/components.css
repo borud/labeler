@@ -357,21 +357,25 @@
  * growing into the artwork. */
 /* The in-place text box.
  *
- * Deliberately not transparent: the browser cannot render the printer's own
- * output, so pretending the box is part of the label would show text in the
- * wrong face at the wrong metrics. It reads as an edit box instead, and the
- * authoritative render reappears underneath the moment it closes.
+ * Fully opaque, and it has to be. The browser cannot render the printer's own
+ * output, so the text in this box sits at a slightly different size and
+ * position from the label underneath. Any translucency at all doubles the two
+ * into a ghost — which is exactly what a first attempt at 94% produced.
+ *
+ * It reads as an edit box rather than as part of the label, and the
+ * authoritative render reappears the moment it closes.
  */
 .canvas-editor {
-    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    background: var(--surface);
     border: 2px solid var(--canvas-select);
     border-radius: 2px;
-    box-shadow: 0 2px 10px rgb(0 0 0 / 20%);
     color: var(--text);
     font-family: var(--font);
     line-height: 1.15;
     margin: 0;
-    overflow: hidden;
+    /* The box approximates the real face, so text that fits the label can still
+     * overflow here. Scrolling beats clipping the line being typed. */
+    overflow: auto;
     padding: 1px 2px;
     position: absolute;
     resize: none;

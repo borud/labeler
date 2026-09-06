@@ -213,6 +213,21 @@ inlineEditor editor =
                 , style "width" (px (round (toFloat b.w * scale)))
                 , style "height" (px (round (toFloat b.h * scale)))
                 , style "font-size" (String.fromFloat fontPx ++ "px")
+                , style "font-family" (browserFont data.font)
+                , style "font-weight"
+                    (if data.bold then
+                        "700"
+
+                     else
+                        "400"
+                    )
+                , style "font-style"
+                    (if data.italic then
+                        "italic"
+
+                     else
+                        "normal"
+                    )
                 , style "text-align" (Types.alignToString data.align)
                 , onInput SetEditingText
                 , on "blur" (D.succeed StopEditing)
@@ -222,6 +237,32 @@ inlineEditor editor =
                 , on "keydown" (D.map escapeToStop (D.field "key" D.string))
                 ]
                 []
+
+
+{-| The closest face the browser can offer for a label font.
+
+The real font lives on the server and is never sent here, so this can only pick
+a generic of the right kind. Getting the kind right is most of the benefit:
+editing a monospaced part number in a proportional font makes the columns the
+user is lining up disappear.
+
+-}
+browserFont : String -> String
+browserFont family =
+    if String.contains "mono" family || String.contains "code" family || String.contains "ocr" family then
+        "ui-monospace, monospace"
+
+    else if String.contains "condensed" family || String.contains "narrow" family || String.contains "oswald" family then
+        -- Worth naming these specifically. The condensed families are the ones
+        -- most used here, and setting them in a normal-width face makes the box
+        -- overflow at a width the label has no trouble with.
+        "\"Arial Narrow\", \"Liberation Sans Narrow\", \"Helvetica Neue\", sans-serif"
+
+    else if String.contains "serif" family || String.contains "baskerville" family || String.contains "tinos" family then
+        "serif"
+
+    else
+        "system-ui, sans-serif"
 
 
 inlineEditorId : String
