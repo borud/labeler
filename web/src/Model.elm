@@ -43,7 +43,6 @@ module Model exposing
     , newRun
     , runOf
     , mapRun
-    , previewValues
     , selectedObject
     , snapObject
     , snapToGuides
@@ -230,7 +229,6 @@ type alias Editor =
     , guides : Guides
     , saving : Bool
     , dirty : Bool
-    , previewParams : Dict String String
     , destination : Maybe Api.Destination
     , copies : String
 
@@ -292,7 +290,6 @@ newEditor label =
     , guides = noGuides
     , saving = False
     , dirty = False
-    , previewParams = defaultParams label
     , destination = Nothing
     , copies = "1"
     , frames = []
@@ -314,13 +311,6 @@ defaultParams label =
     label.params
         |> List.map (\p -> ( p.name, p.default ))
         |> Dict.fromList
-
-
-{-| What the preview substitutes for each field.
--}
-previewValues : Editor -> Dict String String
-previewValues editor =
-    Types.previewValues editor.label editor.previewParams
 
 
 runOf : Model -> Maybe Run

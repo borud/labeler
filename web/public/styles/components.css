@@ -902,13 +902,7 @@
     min-width: 0;
 }
 
-.field-default {
-    color: var(--text-faint);
-    font-size: 11px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
+
 
 .field-name {
     font-size: 12px;

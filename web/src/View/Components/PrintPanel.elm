@@ -63,15 +63,19 @@ fields editor =
         div [ class "panel-section" ]
             [ sectionTitle "Fields" (Just "one object can hold several")
             , div [ class "field-cards" ] (List.map (fieldCard editor) slots)
-            , declareNotice editor slots
             ]
 
 
-{-| One field, with the value the preview stands in for it.
+{-| One field: what it is, and what it says unless told otherwise.
 
-The value is a preview value, not the printed one: it exists so the label being
-laid out looks like a label rather than like a page of braces. Saying so on the
-input is cheaper than letting someone discover it at the printer.
+The value belongs to the label rather than to this session, so it is the same
+value at the printer as it is on the canvas. Two boxes — one for the preview and
+one for the print — would be two things to keep in step and one of them would be
+a lie.
+
+Leaving it empty is a real choice: the print screen then asks for a value and
+will not print without one. That is what a field with no value means, so there
+is nothing to declare and no bookkeeping to press a button about.
 
 -}
 fieldCard : Editor -> String -> Html Msg
@@ -88,18 +92,18 @@ fieldCard editor name =
         , kindFields param
         , case param.kind of
             Types.ParamDate ->
-                -- A date has no value to stand in for: it is whatever the clock
-                -- says at the moment of printing, so the canvas already shows
-                -- the real thing.
-                p [ class "hint" ] [ text "Resolved from the clock when it prints." ]
+                -- A date has no value to give: it is whatever the clock says at
+                -- the moment of printing, so the canvas already shows the real
+                -- thing.
+                p [ class "hint" ] [ text "Taken from the clock when it prints." ]
 
             _ ->
                 input
                     [ class "input"
-                    , placeholder "Preview value"
-                    , value (Maybe.withDefault "" (Dict.get name editor.previewParams))
-                    , onInput (SetPreviewParam name)
-                    , Attr.attribute "aria-label" ("Preview value for " ++ name)
+                    , placeholder "Value, or leave empty to fill in at print time"
+                    , value param.default
+                    , onInput (\v -> UpdateField name (\p -> { p | default = v }))
+                    , Attr.attribute "aria-label" ("Value for " ++ name)
                     ]
                     []
         ]
@@ -209,42 +213,6 @@ setting : String -> List (Html Msg) -> Html Msg
 setting name controls =
     div [ class "field-setting" ]
         (label [ class "panel-label" ] [ text name ] :: controls)
-
-
-{-| Slots the label uses but has not declared.
-
-A declared field carries a default, which is what an unfilled template prints.
-An undeclared one prints as nothing at all, so the difference is worth offering
-to fix rather than leaving to be discovered.
-
--}
-declareNotice : Editor -> List String -> Html Msg
-declareNotice editor slots =
-    let
-        declared =
-            List.map .name editor.label.params
-
-        missing =
-            List.filter (\name -> not (List.member name declared)) slots
-    in
-    if List.isEmpty missing then
-        text ""
-
-    else
-        div [ class "panel-notice" ]
-            [ p [ class "hint" ]
-                [ text
-                    (case missing of
-                        [ one ] ->
-                            one ++ " is used but not declared, so it has no default."
-
-                        _ ->
-                            String.fromInt (List.length missing) ++ " fields are used but not declared, so they have no defaults."
-                    )
-                ]
-            , button [ class "button", onClick DeclareSlots ] [ text "Declare them" ]
-            ]
-
 
 
 -- WHERE IT GOES
@@ -396,12 +364,30 @@ chosen model editor =
 
 printButton : Model -> Editor -> Html Msg
 printButton model editor =
+    let
+        unfilled =
+            not (List.isEmpty (Types.missingValues editor.label Dict.empty))
+    in
     button
         [ class "button button-primary button-block button-icon"
         , onClick Print
-        , disabled (chosen model editor == Nothing || editor.dirty)
+
+        -- A label with fields still to fill in is not blocked here: pressing
+        -- print goes to the screen where they are filled in, which is what the
+        -- button is for. Only a printer that does not exist stops it.
+        , disabled (not unfilled && (chosen model editor == Nothing || editor.dirty))
         ]
-        [ Icons.print, span [] [ text "Print" ] ]
+        [ Icons.print
+        , span []
+            [ text
+                (if unfilled then
+                    "Fill in and print…"
+
+                 else
+                    "Print"
+                )
+            ]
+        ]
 
 
 {-| Why the print button is off.
@@ -413,7 +399,10 @@ better than a disabled button with no explanation.
 -}
 explanation : Model -> Editor -> Html Msg
 explanation model editor =
-    if editor.dirty then
+    if not (List.isEmpty (Types.missingValues editor.label Dict.empty)) then
+        p [ class "hint" ] [ text "Some fields have no value yet." ]
+
+    else if editor.dirty then
         p [ class "hint" ] [ text "Save first — the printer prints the saved label." ]
 
     else if chosen model editor == Nothing then

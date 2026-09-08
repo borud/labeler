@@ -110,9 +110,7 @@ fieldCard : Run -> String -> Html Msg
 fieldCard run name =
     div [ class "field-card" ]
         [ div [ class "field-card-head" ]
-            [ span [ class "field-name mono" ] [ text ("{{" ++ name ++ "}}") ]
-            , declaredDefault run name
-            ]
+            [ span [ class "field-name mono" ] [ text ("{{" ++ name ++ "}}") ] ]
         , if (paramFor run name).kind == Types.ParamDate then
             p [ class "hint" ] [ text "Taken from the clock when it prints." ]
 
@@ -134,24 +132,6 @@ paramFor run name =
         |> List.filter (\p -> p.name == name)
         |> List.head
         |> Maybe.withDefault (Types.newParam name)
-
-
-{-| What the label declares for a field it was saved with.
-
-Shown rather than silently used, so someone who clears a value can see what they
-are leaving out rather than wondering why the preview did not change.
-
--}
-declaredDefault : Run -> String -> Html Msg
-declaredDefault run name =
-    case List.filter (\p -> p.name == name && p.default /= "") run.label.params of
-        first :: _ ->
-            span [ class "field-default", title "The label's own default for this field." ]
-                [ text first.default ]
-
-        [] ->
-            text ""
-
 
 
 -- WHERE IT GOES

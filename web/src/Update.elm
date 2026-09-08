@@ -95,8 +95,6 @@ type Msg
     | FrameLoaded String
       -- templates
     | SetTemplate Bool
-    | SetPreviewParam String String
-    | DeclareSlots
     | UpdateField String (Types.ParamDef -> Types.ParamDef)
     | DeleteObject ObjectId
       -- settings
@@ -595,13 +593,6 @@ update msg model =
         SetTemplate isTemplate ->
             touched ( Model.mapEditor (\e -> { e | label = withTemplate isTemplate e.label }) model, Cmd.none )
 
-        SetPreviewParam name value ->
-            requestRender
-                (Model.mapEditor
-                    (\e -> { e | previewParams = Dict.insert name value e.previewParams })
-                    model
-                )
-
         UpdateField name f ->
             touched ( Model.mapEditor (mapParam name f) model, Cmd.none )
 
@@ -628,9 +619,6 @@ update msg model =
                     model
                 , Cmd.none
                 )
-
-        DeclareSlots ->
-            touched ( Model.mapEditor declareSlots model, Cmd.none )
 
         SetForm f ->
             ( Model.mapForms f model, Cmd.none )
@@ -714,18 +702,28 @@ update msg model =
         Print ->
             case Model.editorOf model of
                 Just editor ->
-                    case chosenDestination model editor of
-                        Just destination ->
-                            ( model
-                            , Api.printLabel editor.label.id
-                                destination
-                                (Maybe.withDefault 1 (String.toInt editor.copies))
-                                editor.previewParams
-                                Printed
-                            )
+                    if not (List.isEmpty (Types.missingValues editor.label Dict.empty)) then
+                        -- Fields with no value cannot be printed from here.
+                        -- The print screen is where they get filled in, so go
+                        -- there rather than refusing or printing blanks.
+                        ( model, Nav.pushUrl model.key (Route.toPath (Route.Print editor.label.id)) )
 
-                        Nothing ->
-                            ( problem model "Choose a printer first.", Cmd.none )
+                    else
+                        case chosenDestination model editor of
+                            Just destination ->
+                                ( model
+                                , Api.printLabel editor.label.id
+                                    destination
+                                    (Maybe.withDefault 1 (String.toInt editor.copies))
+                                    -- The label carries its own values now, and
+                                    -- the server falls back to them, so there
+                                    -- is nothing to send alongside.
+                                    Dict.empty
+                                    Printed
+                                )
+
+                            Nothing ->
+                                ( problem model "Choose a printer first.", Cmd.none )
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -894,7 +892,7 @@ requestRender model =
 
             else
                 ( Model.mapEditor (\e -> { e | rendering = True, renderPending = False }) model
-                , Api.preview editor.label editor.scale (Model.previewValues editor) Rendered
+                , Api.preview editor.label editor.scale (Types.previewValues editor.label Dict.empty) Rendered
                 )
 
 
@@ -1394,31 +1392,6 @@ withName name label =
 withTemplate : Bool -> Label -> Label
 withTemplate isTemplate label =
     { label | isTemplate = isTemplate }
-
-
-{-| Declare every slot the label actually uses, keeping the defaults already
-set for the ones that were declared before.
--}
-declareSlots : Editor -> Editor
-declareSlots editor =
-    let
-        existing =
-            editor.label.params
-                |> List.map (\p -> ( p.name, p ))
-                |> Dict.fromList
-
-        declared =
-            Types.slotsIn editor.label
-                |> List.map
-                    (\name ->
-                        Dict.get name existing
-                            |> Maybe.withDefault (Types.newParam name)
-                    )
-
-        label =
-            editor.label
-    in
-    { editor | label = { label | params = declared } }
 
 
 {-| Read a media definition out of the settings form.
