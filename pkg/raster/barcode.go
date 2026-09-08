@@ -187,12 +187,25 @@ func drawCaption(props model.BarcodeProps, width, dpi int, fonts *FontSet) (*Bit
 		SizePt:  sizePt,
 		Align:   model.AlignCenter,
 		VAlign:  model.VAlignTop,
+		// The symbol's width is fixed by its data, and the caption has to live
+		// inside it: there is nowhere for a long value to go. Without this a
+		// nineteen digit serial is simply drawn past both edges and clipped
+		// mid-digit, which looks like a rendering fault and is worse than the
+		// same digits set smaller.
+		//
+		// Wrapping is deliberately off. A human-readable caption is one line
+		// under the bars by convention, and a second line would eat the height
+		// the bars need.
+		Fit: true,
 	}
 
 	layout, err := LayoutText(text, width, 0, dpi, fonts)
 	if err != nil {
 		return nil, err
 	}
+	// Draw at the size the layout settled on rather than the one asked for,
+	// which is the whole point of having asked it to fit.
+	text.SizePt = layout.SizePt
 	height := layout.Height
 	layout.Face.Close()
 

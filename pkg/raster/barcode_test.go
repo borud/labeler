@@ -465,3 +465,47 @@ func TestQRWithAnEmptyComposedContentIsRejected(t *testing.T) {
 		t.Error("DrawQR succeeded on empty content, want error")
 	}
 }
+
+// A caption has to live inside the symbol's width, and the symbol's width comes
+// from its data. There is nowhere for a long value to go, so it has to be set
+// smaller — clipping it mid-digit looks like a rendering fault and loses the
+// digits either side.
+func TestALongCaptionIsFittedRatherThanClipped(t *testing.T) {
+	long := "0000000000000123123"
+
+	props := barcodeProps(model.Code128, long)
+	props.ShowText = true
+	props.ModuleDots = 1
+	props.SizePt = 8
+
+	b, err := raster.DrawBarcode(props, 80, testDPI, mustFontSet(t))
+	if err != nil {
+		t.Fatalf("DrawBarcode: %v", err)
+	}
+
+	// Every mark, bars and caption alike, has to be inside the bitmap. Ink
+	// bounds are clamped to it by construction, so the test is that the caption
+	// reaches neither edge: it is centred, and a caption wider than the symbol
+	// would be cut flush at both.
+	inkX, _, inkW, _ := b.InkBounds()
+	if inkX == 0 || inkX+inkW == b.Width {
+		t.Errorf("ink spans %d..%d of %d: the caption is running to the edge",
+			inkX, inkX+inkW, b.Width)
+	}
+}
+
+// The same value at a size that already fits must not be shrunk for no reason.
+func TestAShortCaptionKeepsItsSize(t *testing.T) {
+	props := barcodeProps(model.Code128, "12")
+	props.ShowText = true
+	props.ModuleDots = 4
+	props.SizePt = 8
+
+	b, err := raster.DrawBarcode(props, 80, testDPI, mustFontSet(t))
+	if err != nil {
+		t.Fatalf("DrawBarcode: %v", err)
+	}
+	if b.Height != 80 {
+		t.Errorf("height = %d, want the 80 that was asked for", b.Height)
+	}
+}
