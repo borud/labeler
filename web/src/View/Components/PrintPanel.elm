@@ -372,16 +372,25 @@ printButton model editor =
         [ class "button button-primary button-block button-icon"
         , onClick Print
 
-        -- A label with fields still to fill in is not blocked here: pressing
-        -- print goes to the screen where they are filled in, which is what the
-        -- button is for. Only a printer that does not exist stops it.
-        , disabled (not unfilled && (chosen model editor == Nothing || editor.dirty))
+        -- Two things that used to stop this no longer do. A label with fields
+        -- still to fill in goes to the screen where they are filled in, which
+        -- is what the button is for. Unsaved changes get saved on the way,
+        -- because the press already said what the user wanted and the printer
+        -- works from the stored label. Only a printer that does not exist, and
+        -- a save already in flight, hold it.
+        , disabled (not unfilled && (chosen model editor == Nothing || editor.saving))
         ]
         [ Icons.print
         , span []
             [ text
-                (if unfilled then
+                (if editor.saving then
+                    "Saving…"
+
+                 else if unfilled then
                     "Fill in and print…"
+
+                 else if editor.dirty then
+                    "Save and print"
 
                  else
                     "Print"
@@ -403,7 +412,7 @@ explanation model editor =
         p [ class "hint" ] [ text "Some fields have no value yet." ]
 
     else if editor.dirty then
-        p [ class "hint" ] [ text "Save first — the printer prints the saved label." ]
+        p [ class "hint" ] [ text "The changes are saved on the way: the printer works from the stored label." ]
 
     else if chosen model editor == Nothing then
         text ""

@@ -319,10 +319,17 @@ update msg model =
                     ( model, Cmd.none )
 
         Saved (Ok label) ->
-            ( Model.mapEditor (\e -> { e | label = label, saving = False, dirty = False }) model
-                |> info "Saved."
-            , Cmd.none
-            )
+            let
+                stored =
+                    Model.mapEditor (\e -> { e | label = label, saving = False, dirty = False }) model
+            in
+            if Model.editorOf model |> Maybe.map .printAfterSave |> Maybe.withDefault False then
+                -- The press was for printing, so finish what it asked for
+                -- rather than reporting a save nobody wanted on its own.
+                startPrint (Model.mapEditor (\e -> { e | printAfterSave = False }) stored)
+
+            else
+                ( info "Saved." stored, Cmd.none )
 
         Saved (Err err) ->
             ( Model.mapEditor (\e -> { e | saving = False }) model
@@ -716,28 +723,19 @@ update msg model =
         Print ->
             case Model.editorOf model of
                 Just editor ->
-                    if not (List.isEmpty (Types.missingValues editor.label Dict.empty)) then
-                        -- Fields with no value cannot be printed from here.
-                        -- The print screen is where they get filled in, so go
-                        -- there rather than refusing or printing blanks.
-                        ( model, Nav.pushUrl model.key (Route.toPath (Route.Print editor.label.id)) )
+                    if editor.dirty && not editor.saving then
+                        -- The printer prints the stored label, so the changes
+                        -- have to be stored first. Asking the user to do it
+                        -- themselves was pure friction: they had already said
+                        -- what they wanted by pressing print, and now that a
+                        -- field's value lives on the label, typing one is
+                        -- enough to make the label unsaved.
+                        ( Model.mapEditor (\e -> { e | saving = True, printAfterSave = True }) model
+                        , Api.saveLabel editor.label Saved
+                        )
 
                     else
-                        case chosenDestination model editor of
-                            Just destination ->
-                                ( model
-                                , Api.printLabel editor.label.id
-                                    destination
-                                    (Maybe.withDefault 1 (String.toInt editor.copies))
-                                    -- The label carries its own values now, and
-                                    -- the server falls back to them, so there
-                                    -- is nothing to send alongside.
-                                    Dict.empty
-                                    Printed
-                                )
-
-                            Nothing ->
-                                ( problem model "Choose a printer first.", Cmd.none )
+                        startPrint model
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -883,6 +881,40 @@ touched ( model, cmd ) =
     Model.mapEditor (\e -> { e | dirty = True }) model
         |> requestRender
         |> withCmd cmd
+
+
+{-| Send the stored label to the printer.
+
+Fields with no value cannot be printed from the editor: the print screen is
+where they get filled in, so go there rather than refusing or printing blanks.
+
+-}
+startPrint : Model -> ( Model, Cmd Msg )
+startPrint model =
+    case Model.editorOf model of
+        Nothing ->
+            ( model, Cmd.none )
+
+        Just editor ->
+            if not (List.isEmpty (Types.missingValues editor.label Dict.empty)) then
+                ( model, Nav.pushUrl model.key (Route.toPath (Route.Print editor.label.id)) )
+
+            else
+                case chosenDestination model editor of
+                    Just destination ->
+                        ( model
+                        , Api.printLabel editor.label.id
+                            destination
+                            (Maybe.withDefault 1 (String.toInt editor.copies))
+                            -- The label carries its own values, and the server
+                            -- falls back to them, so there is nothing to send
+                            -- alongside.
+                            Dict.empty
+                            Printed
+                        )
+
+                    Nothing ->
+                        ( problem model "Choose a printer first.", Cmd.none )
 
 
 {-| Ask the server to render the label about to be printed.

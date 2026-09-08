@@ -242,6 +242,11 @@ type alias Editor =
     , guides : Guides
     , saving : Bool
     , dirty : Bool
+
+    -- A print asked for while there were unsaved changes. The printer works
+    -- from the stored label, so the save has to land first; remembering the
+    -- intent is what turns two presses into one.
+    , printAfterSave : Bool
     , destination : Maybe Api.Destination
     , copies : String
 
@@ -303,6 +308,7 @@ newEditor label =
     , guides = noGuides
     , saving = False
     , dirty = False
+    , printAfterSave = False
     , destination = Nothing
     , copies = "1"
     , frames = []

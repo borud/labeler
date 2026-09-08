@@ -605,10 +605,14 @@ options are spelled out next to the field rather than left in the documentation.
 transportHelp : Html Msg
 transportHelp =
     ul [ class "help-list" ]
-        [ helpItem "file:///dev/usb/lp0" "a printer attached to this machine, on Linux"
+        -- The driver's own transports, and only those. This list advertised a
+        -- null:// that discards the job, which the library does not have: it
+        -- was accepted here, stored, and then failed at the moment of printing
+        -- with "no null transport in this build".
+        [ helpItem "usb://" "a printer attached to this machine, found by discovery"
+        , helpItem "file:///dev/usb/lp0" "a printer attached to this machine, by device"
         , helpItem "tcp://printer.local:9100" "a printer on the network"
         , helpItem "file:///tmp/job.tspl" "write the job to a file instead of printing it"
-        , helpItem "null://" "discard the job, for testing"
         ]
 
 
