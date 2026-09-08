@@ -664,6 +664,17 @@
     vector-effect: non-scaling-stroke;
 }
 
+/* The room a code has been given beyond what its symbol needs. Fainter than an
+ * ordinary outline: it is the space, not the thing. */
+.object-reserved {
+    fill: none;
+    stroke: var(--canvas-select);
+    stroke-dasharray: 2 4;
+    stroke-opacity: 0.5;
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+}
+
 .object-outline-selected {
     stroke: var(--canvas-select);
     stroke-dasharray: none;

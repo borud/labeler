@@ -16,6 +16,7 @@ module Model exposing
     , applyDrag
     , beginDrag
     , boundsOf
+    , selectionBounds
     , contentBoundsOf
     , inkBoundsOf
     , guidesAlong
@@ -640,11 +641,35 @@ handleSize scale =
     max 3 (handleScreenSize // max 1 scale)
 
 
+{-| The rectangle the selection is drawn and grabbed by.
+
+For most objects that is the box, because the box is the thing the user set and
+the thing that governs how the contents are laid out inside it.
+
+A barcode and a QR code are different: their box opens with a quiet zone the
+specification requires, so an outline on the box floats a visible distance away
+from the symbol and the handles sit out in white space. The selection hugs the
+marks instead — always, including when the box is larger still. A box that
+happens to be a few dots wider than its symbol is the normal state of affairs
+rather than a deliberate reservation, so making the outline depend on which it
+was would mean it hugged the symbol only occasionally, which is worse than
+never.
+
+-}
+selectionBounds : Dict String Size -> Object -> Bounds
+selectionBounds sizes object =
+    if isContentSized object then
+        inkBoundsOf sizes object
+
+    else
+        boundsOf sizes object
+
+
 handlePositions : Dict String Size -> Object -> List ( Handle, Int, Int )
 handlePositions sizes object =
     let
         b =
-            boundsOf sizes object
+            selectionBounds sizes object
     in
     [ ( NorthWest, b.x, b.y )
     , ( NorthEast, b.x + b.w, b.y )
@@ -716,7 +741,7 @@ applyDrag drag x y =
                     resizeBounds drag.originBounds handle dx dy
             in
             if isContentSized origin then
-                resizeContent origin drag.originContent target
+                resizeContent origin drag target
 
             else
                 resizeBox origin target
@@ -975,66 +1000,74 @@ resizeBox origin target =
         { origin | x = target.x, y = target.y, w = target.w, h = target.h }
 
 
-{-| Apply a target rectangle to a barcode or QR code by changing its modules.
+{-| Apply a target rectangle to a barcode or QR code.
 
-The module count is fixed by the data, so the only thing a resize can change is
-how many dots each module takes. Dividing the rendered width by the module size
-recovers that count — quiet zone included, which scales with it — and the target
-width then gives the new module size directly.
+A symbol's extent is a whole number of modules — the quiet zone included, which
+is why it scales with them — so the only thing a resize can change is how many
+dots each module takes. Dividing the symbol's own rendered width by its module
+size recovers the count, and the dragged width then gives the largest module
+size that fits inside it.
+
+The box comes out exactly equal to the symbol rather than to what was dragged.
+Anything else leaves dead space: the module count is in the hundreds for a
+linear barcode, so one module step is over a centimetre, and a box that kept the
+dragged width would sit up to that much wider than the bars inside it. Reserved
+space is something to ask for in the size fields, where it can be stated, rather
+than something a drag leaves behind.
+
+Rounding down keeps the drag monotonic. Dragging out never makes a code smaller
+and dragging in never makes it larger, which sounds obvious but was not true of
+an earlier version that solved for the marks and then snapped the box to the
+symbol: a box carrying slack collapsed onto its symbol on the first drag, so
+pulling a corner outwards made the object jump inwards.
 
 -}
-resizeContent : Object -> Bounds -> Bounds -> Object
-resizeContent origin originBounds target =
+resizeContent : Object -> Drag -> Bounds -> Object
+resizeContent origin drag target =
     let
-        -- How many modules wide the symbol is. This comes from the data, and a
-        -- drag cannot change it — only how many dots each module gets.
-        modules =
-            moduleCount originBounds.w origin.props
+        moduleDots =
+            max 1 (moduleDotsOf origin.props)
 
-        box =
-            boxFrom origin target
+        -- The module count, which the data fixes and no drag can change.
+        modules =
+            max 1 (drag.originContent.w // moduleDots)
     in
     case origin.props of
         Qr data ->
             -- A QR code is square, so the tighter of the two dimensions decides
-            -- the module size and the other keeps whatever it was dragged to.
-            { box
+            -- the module size and both sides come out equal.
+            let
+                fitted =
+                    moduleDotsFor (min target.w target.h) modules
+
+                extent =
+                    modules * fitted
+            in
+            { origin
                 | x = target.x
                 , y = target.y
-                , props = Qr { data | moduleDots = moduleDotsFor (min target.w target.h) modules }
+                , w = extent
+                , h = extent
+                , props = Qr { data | moduleDots = fitted }
             }
 
         Barcode data ->
             -- A linear barcode's height is a real input, so it follows the drag
             -- directly; only the width goes through the module size.
-            { box
+            let
+                fitted =
+                    moduleDotsFor target.w modules
+            in
+            { origin
                 | x = target.x
                 , y = target.y
-                , props = Barcode { data | moduleDots = moduleDotsFor target.w modules }
+                , w = modules * fitted
+                , h = max minSize target.h
+                , props = Barcode { data | moduleDots = fitted }
             }
 
         _ ->
             origin
-
-
-{-| The dragged extent, as the object's own box.
-
-The box has to follow the drag as well as the module size, or the two disagree
-and the renderer settles it: a QR code dragged larger gets a bigger module size,
-overflows the box it was given, and is shrunk straight back to where it started.
-Nothing moves and the drag looks broken. Recording what was actually dragged to
-is what makes a code resizable at all.
-
-A quarter turn swaps the axes on the way in, the same as for an ordinary object.
-
--}
-boxFrom : Object -> Bounds -> Object
-boxFrom origin target =
-    if Types.swapsAxes origin.rotation then
-        { origin | w = max minSize target.h, h = max minSize target.w }
-
-    else
-        { origin | w = max minSize target.w, h = max minSize target.h }
 
 
 {-| How many modules wide a symbol is, recovered from what it rendered as.

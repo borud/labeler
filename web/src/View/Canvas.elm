@@ -290,7 +290,7 @@ objectDecoration : Editor -> Object -> List (Svg Msg)
 objectDecoration editor object =
     let
         b =
-            Model.boundsOf editor.sizes object
+            Model.selectionBounds editor.sizes object
 
         isSelected =
             editor.selected == Just object.id
@@ -315,10 +315,41 @@ objectDecoration editor object =
         []
 
     else if isSelected then
-        outline :: List.map (handle editor) (Model.handlePositions editor.sizes object)
+        reservedBox editor object
+            ++ (outline :: List.map (handle editor) (Model.handlePositions editor.sizes object))
 
     else
         [ outline ]
+
+
+{-| The space a code has been given, when that is more than it needs.
+
+The selection hugs the symbol, which is what someone is looking at and aiming
+for. But a code with a box larger than itself has that space reserved on
+purpose — it is the room kept for a longer value at print time — and reserved
+space that cannot be seen is reserved space nobody remembers setting. So it is
+drawn behind the selection, fainter, as the outline the object actually occupies.
+
+-}
+reservedBox : Editor -> Object -> List (Svg Msg)
+reservedBox editor object =
+    let
+        box =
+            Model.boundsOf editor.sizes object
+    in
+    if box == Model.selectionBounds editor.sizes object then
+        []
+
+    else
+        [ Svg.rect
+            [ SvgAttr.class "object-reserved"
+            , SvgAttr.x (String.fromInt box.x)
+            , SvgAttr.y (String.fromInt box.y)
+            , SvgAttr.width (String.fromInt box.w)
+            , SvgAttr.height (String.fromInt box.h)
+            ]
+            []
+        ]
 
 
 handle : Editor -> ( Handle, Int, Int ) -> Svg Msg

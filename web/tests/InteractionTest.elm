@@ -599,9 +599,10 @@ contentResizing =
                 in
                 Expect.equal ( grown.w, grown.h ) ( 165, 165 )
         , test "a square symbol is limited by the shorter side" <|
-            -- A QR code cannot be 5 modules wide and 3 tall. Dragging a long
-            -- thin box gives the module size the height allows and leaves the
-            -- extra width as margin.
+            -- A QR code cannot be 5 modules wide and 3 tall, so the module size
+            -- is the one the height allows. The box follows the symbol rather
+            -- than keeping the extra width: reserved space is something to ask
+            -- for in the size fields, not something a sloppy drag leaves behind.
             \_ ->
                 let
                     drag =
@@ -610,7 +611,73 @@ contentResizing =
                     grown =
                         Model.applyDrag drag 300 106
                 in
-                Expect.equal ( moduleDotsOf grown, grown.w ) ( 5, 349 )
+                Expect.equal ( moduleDotsOf grown, grown.w ) ( 5, 165 )
+        , test "the selection hugs the marks rather than the box" <|
+            -- A QR code's box opens with four clear modules, so an outline on
+            -- the box floats twelve dots away from the symbol at a three dot
+            -- module and the handles sit in white space.
+            \_ ->
+                let
+                    sizes =
+                        Dict.fromList [ ( "q", inkedSize 99 99 12 12 75 75 ) ]
+                in
+                Model.selectionBounds sizes qrObject
+                    |> Expect.equal { x = 10 + 12, y = 20 + 12, w = 75, h = 75 }
+        , test "the box ends up exactly the symbol, with no dead space" <|
+            -- A box that kept the dragged width would sit up to a whole module
+            -- wider than the symbol inside it, which for a linear barcode is
+            -- over a centimetre.
+            \_ ->
+                let
+                    sizes =
+                        Dict.fromList [ ( "q", inkedSize 99 99 12 12 75 75 ) ]
+
+                    drag =
+                        Model.beginDrag sizes qrObject (Resizing SouthEast) 100 100
+
+                    -- 99 dots of symbol over 3 per module is 33 modules. Out by
+                    -- 40 dots asks for 139 // 33 = 4 dots each, and 33 modules
+                    -- at 4 dots is 132.
+                    grown =
+                        Model.applyDrag drag 140 140
+                in
+                Expect.equal ( moduleDotsOf grown, grown.w, grown.h ) ( 4, 132, 132 )
+        , test "pulling further out never gives a smaller code" <|
+            -- Monotonic in the movement, which was not true of an earlier
+            -- version: it solved for the marks and then snapped the box to the
+            -- symbol, so a box carrying slack collapsed and pulling a corner
+            -- outwards made the object jump inwards.
+            --
+            -- The first drag on a box that has slack does still take it up onto
+            -- its symbol, because a box wider than its own symbol is dead space
+            -- and one module of a linear barcode is over a centimetre of it.
+            -- After that the drag is smooth.
+            \_ ->
+                let
+                    -- A 99 dot symbol sitting in a 150 dot box: 51 dots slack.
+                    slack =
+                        { qrObject | w = 150, h = 150 }
+
+                    sizes =
+                        Dict.fromList
+                            [ ( "q"
+                              , { w = 150, h = 150, inkX = 30, inkY = 30, inkW = 75, inkH = 75, contentW = 99, contentH = 99, moduleDots = 3 }
+                              )
+                            ]
+
+                    drag =
+                        Model.beginDrag sizes slack (Resizing SouthEast) 100 100
+
+                    widths =
+                        List.range 0 60
+                            |> List.map (\out -> (Model.applyDrag drag (100 + out) (100 + out)).w)
+                in
+                Expect.all
+                    [ \_ -> Expect.equal widths (List.sort widths)
+                    , -- 33 modules: 150 dots gives 4 each, 231 would give 7.
+                      \_ -> Expect.equal ( List.head widths, List.head (List.reverse widths) ) ( Just 132, Just 198 )
+                    ]
+                    ()
         , test "shrinking reduces the module size" <|
             \_ ->
                 let
