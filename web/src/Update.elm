@@ -47,6 +47,7 @@ type Msg
     | SetPrintValue String String
     | SetPrintDestination String
     | SetPrintCopies String
+    | RunRendered (Result Http.Error Api.Preview)
     | RunPrint
     | CloseEditor
     | CreateLabel String
@@ -236,13 +237,26 @@ update msg model =
             ( model, Nav.pushUrl model.key (Route.toPath (Route.Print id)) )
 
         GotLabelForPrint (Ok label) ->
-            ( { model | page = Printing (Model.newRun label) }, Cmd.none )
+            renderRun { model | page = Printing (Model.newRun label) }
 
         GotLabelForPrint (Err err) ->
             ( problem model ("Could not open the label: " ++ Api.errorToString err), Cmd.none )
 
         SetPrintValue name value ->
-            ( Model.mapRun (\run -> { run | values = Dict.insert name value run.values }) model, Cmd.none )
+            renderRun (Model.mapRun (\run -> { run | values = Dict.insert name value run.values }) model)
+
+        RunRendered result ->
+            let
+                settled =
+                    Model.mapRun
+                        (\run -> { run | preview = Api.fromResult result, rendering = False })
+                        model
+            in
+            if Model.runOf settled |> Maybe.map .renderPending |> Maybe.withDefault False then
+                renderRun settled
+
+            else
+                ( settled, Cmd.none )
 
         SetPrintDestination key ->
             ( Model.mapRun (\run -> { run | destination = destinationFromKey key }) model, Cmd.none )
@@ -869,6 +883,29 @@ touched ( model, cmd ) =
     Model.mapEditor (\e -> { e | dirty = True }) model
         |> requestRender
         |> withCmd cmd
+
+
+{-| Ask the server to render the label about to be printed.
+
+The same one-in-flight rule as the editor's preview, for the same reason: a
+value typed into a field is several keystrokes, and queuing a render for each of
+them would build a backlog of pictures nobody is going to look at.
+
+-}
+renderRun : Model -> ( Model, Cmd Msg )
+renderRun model =
+    case Model.runOf model of
+        Nothing ->
+            ( model, Cmd.none )
+
+        Just run ->
+            if run.rendering then
+                ( Model.mapRun (\r -> { r | renderPending = True }) model, Cmd.none )
+
+            else
+                ( Model.mapRun (\r -> { r | rendering = True, renderPending = False }) model
+                , Api.preview run.label 2 (Types.previewValues run.label run.values) RunRendered
+                )
 
 
 {-| Ask the server to render the working copy.

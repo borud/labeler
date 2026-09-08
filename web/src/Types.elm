@@ -59,6 +59,9 @@ module Types exposing
     , previewValues
     , missingValues
     , hasSlot
+    , moduleWidthMm
+    , scannable
+    , scannableModuleMm
     , imageFitToString
     , swapsAxes
     , symbologyToString
@@ -830,6 +833,42 @@ firstNonBlank candidates fallback =
 
         [] ->
             fallback
+
+
+{-| The width of one module in millimetres.
+
+The narrow element of a barcode, and one cell of a QR code. It is the number a
+scanner's specification is written in terms of, so it is the number to compare
+against — a dot count means nothing without the resolution it was printed at.
+
+-}
+moduleWidthMm : Int -> Int -> Float
+moduleWidthMm moduleDots dpi =
+    dotsToMm moduleDots dpi
+
+
+{-| The smallest module a scanner can be relied on to read, in millimetres.
+
+Below about a quarter of a millimetre a symbol stops being reliably scannable:
+that is roughly where the general-distribution minimum sits for the linear
+symbologies, and where imagers start needing good light and a steady hand for
+QR. It is a rule of thumb rather than a specification — a particular scanner may
+do better or worse — so it is a warning and never a refusal.
+
+At 203 dpi a dot is 0.125 mm, so this is the difference between one dot per
+module and two.
+
+-}
+scannableModuleMm : Float
+scannableModuleMm =
+    0.25
+
+
+{-| Whether a symbol printed with this module size can be relied on to scan.
+-}
+scannable : Int -> Int -> Bool
+scannable moduleDots dpi =
+    moduleWidthMm moduleDots dpi >= scannableModuleMm
 
 
 {-| Whether this object's content carries a {{slot}}.

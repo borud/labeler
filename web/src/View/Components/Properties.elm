@@ -376,39 +376,82 @@ shrinkNotice editor object data =
             text ""
 
 
-{-| What the module size actually came out as.
+{-| What the module size came out as, and whether it will scan.
+
+Two different things can be wrong and they are worth saying differently.
 
 The box is a budget: a code that will not fit inside it is drawn with smaller
 modules until it does. Without saying so, a designer who set a box and then
 lengthened the data would see the symbol quietly get denser and read it as a
 rendering fault rather than as the box doing its job. At one dot per module
-there is nothing left to give and the symbol overflows the box instead, which is
-worth saying louder.
+there is nothing left to give and the symbol overflows the box instead.
+
+And a module can be too small to read whether or not anything shrank it. A
+label that prints perfectly and scans nowhere is the expensive failure here,
+because it is only discovered by someone standing at a scanner with a box of
+labels already printed. So the measurement is given in millimetres, which is
+what a scanner's specification is written in, rather than in dots.
 
 -}
 moduleNotice : Editor -> Object -> Int -> Html Msg
 moduleNotice editor object requested =
-    case Dict.get object.id editor.sizes of
-        Just size ->
-            if size.moduleDots <= 0 || size.moduleDots >= requested then
-                text ""
+    let
+        dpi =
+            editor.label.dpi
 
-            else if size.contentW > object.w && object.w > 0 then
-                span
-                    [ class "shrink-notice"
-                    , title "Even at one dot per module the symbol is wider than the box. Give it more room, or shorten the data."
-                    ]
-                    [ text "→ too wide for the box" ]
+        used =
+            Dict.get object.id editor.sizes
+                |> Maybe.map .moduleDots
+                |> Maybe.withDefault 0
+                |> (\n ->
+                        if n <= 0 then
+                            requested
 
-            else
-                span
-                    [ class "shrink-notice"
-                    , title "The symbol was shrunk to fit the box. Give it more room to print at the size you asked for."
-                    ]
-                    [ text ("→ prints at " ++ String.fromInt size.moduleDots) ]
+                        else
+                            n
+                   )
 
-        Nothing ->
+        overflowed =
+            Dict.get object.id editor.sizes
+                |> Maybe.map (\size -> size.contentW > object.w && object.w > 0)
+                |> Maybe.withDefault False
+    in
+    span [ class "notice-stack" ]
+        [ if overflowed then
+            span
+                [ class "shrink-notice"
+                , title "Even at one dot per module the symbol is wider than the box. Give it more room, or shorten the data."
+                ]
+                [ text "→ too wide for the box" ]
+
+          else if used < requested then
+            span
+                [ class "shrink-notice"
+                , title "The symbol was shrunk to fit the box. Give it more room to print at the size you asked for."
+                ]
+                [ text ("→ prints at " ++ String.fromInt used) ]
+
+          else
             text ""
+        , if Types.scannable used dpi then
+            text ""
+
+          else
+            span
+                [ class "scan-notice"
+                , title
+                    ("A module this small is below about "
+                        ++ String.fromFloat Types.scannableModuleMm
+                        ++ " mm, which is roughly where symbols stop reading reliably. Widen the module, or give the code more room."
+                    )
+                ]
+                [ text ("⚠ " ++ millimetresOf used dpi ++ " mm modules may not scan") ]
+        ]
+
+
+millimetresOf : Int -> Int -> String
+millimetresOf moduleDots dpi =
+    String.fromFloat (roundTo 2 (Types.moduleWidthMm moduleDots dpi))
 
 
 rectFields : RectData -> List (Html Msg)

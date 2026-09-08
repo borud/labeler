@@ -35,31 +35,26 @@ view model run =
         , div [ class "run" ]
             [ div [ class "run-preview" ]
                 [ div [ class "section-title" ] [ text "What will print" ]
-                , img
-                    [ class "run-image"
-                    , src (Api.previewUrl run.label.id 2 (nonce run) (Types.previewValues run.label run.values))
-                    , Attr.alt run.label.name
-                    ]
-                    []
+                , case run.preview of
+                    Success preview ->
+                        img [ class "run-image", src preview.png, Attr.alt run.label.name ] []
+
+                    Failure err ->
+                        p [ class "failure" ] [ text err ]
+
+                    _ ->
+                        p [ class "hint" ] [ text "Rendering…" ]
                 , p [ class "hint" ] [ text (dimensions run.label) ]
                 ]
             , div [ class "run-panel" ]
                 [ fields model run
                 , destination model run
+                , scanCheck run
                 , stockCheck model run
                 , printButton model run
                 ]
             ]
         ]
-
-
-{-| The preview is an ordinary image URL, so the browser caches it. Folding the
-values into the URL is what makes a changed value fetch a new picture.
--}
-nonce : Run -> Int
-nonce run =
-    Dict.foldl (\name value acc -> acc + String.length name + String.length value) 0 run.values
-
 
 
 -- FIELDS
@@ -203,6 +198,101 @@ printerOption run printer =
         , selected (run.destination == Just (Configured printer.id))
         ]
         [ text printer.name ]
+
+
+
+-- THE SCAN CHECK
+
+
+{-| Codes whose modules came out too small to read.
+
+This belongs here more than anywhere else in the application. A symbol too fine
+to scan costs nothing on screen and nothing at the printer: it is discovered by
+someone standing at a scanner with a box of finished labels, which is the most
+expensive place to find out. The check is a rule of thumb rather than a
+specification, so it warns and never refuses.
+
+The measurement comes from the render rather than from the document, because the
+module size in the document is a request. A code that had to shrink to fit its
+box prints at whatever it shrank to, and that is the number that has to scan.
+
+-}
+scanCheck : Run -> Html Msg
+scanCheck run =
+    case run.preview of
+        Success preview ->
+            case unscannable run preview of
+                [] ->
+                    text ""
+
+                offenders ->
+                    div [ class "run-check is-wrong" ]
+                        [ text (describeUnscannable run.label.dpi offenders) ]
+
+        _ ->
+            text ""
+
+
+{-| Every code in the label whose printed module is below the threshold, with
+the module size it printed at.
+-}
+unscannable : Run -> Api.Preview -> List ( String, Int )
+unscannable run preview =
+    run.label.objects
+        |> List.filterMap
+            (\object ->
+                Dict.get object.id preview.sizes
+                    |> Maybe.andThen
+                        (\size ->
+                            if size.moduleDots > 0 && not (Types.scannable size.moduleDots run.label.dpi) then
+                                Just ( describeObject object, size.moduleDots )
+
+                            else
+                                Nothing
+                        )
+            )
+
+
+describeUnscannable : Int -> List ( String, Int ) -> String
+describeUnscannable dpi offenders =
+    let
+        measurement ( _, moduleDots ) =
+            String.fromFloat (toFloat (round (Types.moduleWidthMm moduleDots dpi * 100)) / 100)
+    in
+    case offenders of
+        [ ( name, moduleDots ) ] ->
+            name
+                ++ " prints at "
+                ++ measurement ( name, moduleDots )
+                ++ " mm per module, which may be too fine to scan."
+
+        _ ->
+            String.fromInt (List.length offenders)
+                ++ " codes print at modules too fine to scan reliably."
+
+
+{-| A code named the way the object list names it, so the warning points at
+something findable rather than at an internal id.
+-}
+describeObject : Types.Object -> String
+describeObject object =
+    if object.name /= "" then
+        object.name
+
+    else
+        case object.props of
+            Types.Barcode data ->
+                if data.data /= "" then
+                    "The barcode " ++ data.data
+
+                else
+                    "The barcode"
+
+            Types.Qr _ ->
+                "The QR code"
+
+            _ ->
+                object.id
 
 
 

@@ -570,21 +570,47 @@ contentResizing =
                     , \_ -> Expect.equal False (Model.isContentSized (box "a" 0 0 10 10))
                     ]
                     ()
-        , test "dragging a corner changes the module size, not the box" <|
+        , test "dragging a corner changes the module size" <|
             \_ ->
-                -- Stretching the box would move an outline around an unchanged
-                -- symbol. The module count is fixed by the data, so the only
-                -- thing a resize can change is how many dots a module takes.
+                -- The module count is fixed by the data, so the only thing a
+                -- resize can change is how many dots each module takes.
                 let
                     drag =
                         dragFromRendered qrObject (renderedSize 99 99) (Resizing SouthEast)
 
                     grown =
-                        Model.applyDrag drag 50 40 |> always (Model.applyDrag drag 116 106)
+                        Model.applyDrag drag 116 106
                 in
                 -- 99 dots over 3 per module is 33 modules; 165 dots wide asks
                 -- for 5 dots each.
                 Expect.equal (moduleDotsOf grown) 5
+        , test "the box follows the drag as well" <|
+            -- Both have to move together. A code dragged larger gets a bigger
+            -- module size, and if the box stayed where it was the symbol would
+            -- overflow it and the renderer would shrink it straight back: the
+            -- drag would look like it did nothing at all.
+            \_ ->
+                let
+                    drag =
+                        dragFromRendered qrObject (renderedSize 99 99) (Resizing SouthEast)
+
+                    grown =
+                        Model.applyDrag drag 116 106
+                in
+                Expect.equal ( grown.w, grown.h ) ( 165, 165 )
+        , test "a square symbol is limited by the shorter side" <|
+            -- A QR code cannot be 5 modules wide and 3 tall. Dragging a long
+            -- thin box gives the module size the height allows and leaves the
+            -- extra width as margin.
+            \_ ->
+                let
+                    drag =
+                        dragFromRendered qrObject (renderedSize 99 99) (Resizing SouthEast)
+
+                    grown =
+                        Model.applyDrag drag 300 106
+                in
+                Expect.equal ( moduleDotsOf grown, grown.w ) ( 5, 349 )
         , test "shrinking reduces the module size" <|
             \_ ->
                 let
@@ -629,7 +655,8 @@ contentResizing =
                     drag =
                         dragFromRendered qrObject (renderedSize 99 99) (Resizing NorthWest)
                 in
-                Expect.greaterThan 3 (moduleDotsOf (Model.applyDrag drag 20 30))
+                -- Out by 40 in both axes: 139 dots over 33 modules is 4 each.
+                Expect.equal 4 (moduleDotsOf (Model.applyDrag drag 10 0))
         ]
 
 

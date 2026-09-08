@@ -94,6 +94,15 @@ type alias Run =
     , destination : Maybe Api.Destination
     , copies : String
     , printing : Bool
+
+    -- The render, rather than an image URL, because the reply carries the
+    -- footprint the renderer settled on for every object as well as the
+    -- picture. That is what the pre-flight checks are made of: whether a
+    -- symbol had to shrink, and whether what it shrank to can still be
+    -- scanned, are not things the browser can work out for itself.
+    , preview : RemoteData Api.Preview
+    , rendering : Bool
+    , renderPending : Bool
     }
 
 
@@ -104,6 +113,9 @@ newRun label =
     , destination = Nothing
     , copies = "1"
     , printing = False
+    , preview = Loading
+    , rendering = False
+    , renderPending = False
     }
 
 
@@ -973,34 +985,89 @@ width then gives the new module size directly.
 -}
 resizeContent : Object -> Bounds -> Bounds -> Object
 resizeContent origin originBounds target =
+    let
+        -- How many modules wide the symbol is. This comes from the data, and a
+        -- drag cannot change it — only how many dots each module gets.
+        modules =
+            moduleCount originBounds.w origin.props
+
+        box =
+            boxFrom origin target
+    in
     case origin.props of
         Qr data ->
-            { origin
+            -- A QR code is square, so the tighter of the two dimensions decides
+            -- the module size and the other keeps whatever it was dragged to.
+            { box
                 | x = target.x
                 , y = target.y
-                , props = Qr { data | moduleDots = moduleDotsFor target.w (moduleCount originBounds.w data.moduleDots) }
+                , props = Qr { data | moduleDots = moduleDotsFor (min target.w target.h) modules }
             }
 
         Barcode data ->
             -- A linear barcode's height is a real input, so it follows the drag
             -- directly; only the width goes through the module size.
-            { origin
+            { box
                 | x = target.x
                 , y = target.y
-                , h = max minSize target.h
-                , props = Barcode { data | moduleDots = moduleDotsFor target.w (moduleCount originBounds.w data.moduleDots) }
+                , props = Barcode { data | moduleDots = moduleDotsFor target.w modules }
             }
 
         _ ->
             origin
 
 
-moduleCount : Int -> Int -> Int
-moduleCount renderedWidth moduleDots =
-    max 1 (renderedWidth // max 1 moduleDots)
+{-| The dragged extent, as the object's own box.
+
+The box has to follow the drag as well as the module size, or the two disagree
+and the renderer settles it: a QR code dragged larger gets a bigger module size,
+overflows the box it was given, and is shrunk straight back to where it started.
+Nothing moves and the drag looks broken. Recording what was actually dragged to
+is what makes a code resizable at all.
+
+A quarter turn swaps the axes on the way in, the same as for an ordinary object.
+
+-}
+boxFrom : Object -> Bounds -> Object
+boxFrom origin target =
+    if Types.swapsAxes origin.rotation then
+        { origin | w = max minSize target.h, h = max minSize target.w }
+
+    else
+        { origin | w = max minSize target.w, h = max minSize target.h }
 
 
-{-| The module size that gets closest to a target width.
+{-| How many modules wide a symbol is, recovered from what it rendered as.
+
+The quiet zone is included, because it is specified in modules and scales with
+them, so dividing the whole rendered width by the module size gives a count that
+the same arithmetic will turn back into the same width.
+
+-}
+moduleCount : Int -> Props -> Int
+moduleCount renderedWidth props =
+    max 1 (renderedWidth // max 1 (moduleDotsOf props))
+
+
+moduleDotsOf : Props -> Int
+moduleDotsOf props =
+    case props of
+        Qr data ->
+            data.moduleDots
+
+        Barcode data ->
+            data.moduleDots
+
+        _ ->
+            1
+
+
+{-| The largest module size that fits a target width.
+
+Rounded down rather than to nearest. Overshooting means the symbol no longer
+fits the box the same drag just set, and the renderer resolves that by shrinking
+the module size again — so a drag that rounded up would oscillate between two
+sizes as the pointer moved.
 
 Capped at ten dots because that is the widest module the printer's own barcode
 commands accept, and anything wider spends label area without becoming easier to
@@ -1009,7 +1076,7 @@ scan.
 -}
 moduleDotsFor : Int -> Int -> Int
 moduleDotsFor targetWidth modules =
-    clamp 1 10 (round (toFloat targetWidth / toFloat modules))
+    clamp 1 10 (targetWidth // max 1 modules)
 
 
 {-| Reorder so that one object sits immediately above another.
