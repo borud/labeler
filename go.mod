@@ -5,7 +5,7 @@ go 1.25.1
 require (
 	github.com/boombuler/barcode v1.1.0
 	github.com/borud/dbx v1.1.0
-	github.com/borud/xprinter v0.1.0
+	github.com/borud/xprinter v0.1.1
 	github.com/jmoiron/sqlx v1.4.0
 	github.com/makiuchi-d/gozxing v0.1.1
 	golang.org/x/image v0.45.0
