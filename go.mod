@@ -5,16 +5,14 @@ go 1.25.1
 require (
 	github.com/boombuler/barcode v1.1.0
 	github.com/borud/dbx v1.1.0
+	github.com/borud/xprinter v0.1.0
 	github.com/jmoiron/sqlx v1.4.0
 	github.com/makiuchi-d/gozxing v0.1.1
 	golang.org/x/image v0.45.0
 	modernc.org/sqlite v1.58.0
 )
 
-require (
-	github.com/borud/xprinter v0.0.0-00010101000000-000000000000 // indirect
-	github.com/google/gousb v1.1.3 // indirect
-)
+require github.com/google/gousb v1.1.3 // indirect
 
 require (
 	github.com/alecthomas/kong v1.16.1
@@ -42,5 +40,3 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
-
-replace github.com/borud/xprinter => ../xprinter
