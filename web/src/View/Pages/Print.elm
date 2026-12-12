@@ -13,10 +13,10 @@ from the same renderer that produces the bytes.
 
 -}
 
-import Api exposing (Destination(..), Device, RemoteData(..))
+import Api exposing (RemoteData(..))
 import Dict exposing (Dict)
-import Html exposing (Html, button, div, img, input, label, optgroup, option, p, select, span, text)
-import Html.Attributes as Attr exposing (class, disabled, placeholder, selected, src, title, type_, value)
+import Html exposing (Html, a, button, div, img, input, label, option, p, select, span, text)
+import Html.Attributes as Attr exposing (class, disabled, href, placeholder, selected, src, title, type_, value)
 import Html.Events exposing (onClick, onInput)
 import Model exposing (Model, Run)
 import Types exposing (Media, Printer)
@@ -132,70 +132,94 @@ paramFor run name =
 -- WHERE IT GOES
 
 
+{-| Where the label goes.
+
+Printers are named in settings, and the one loaded with this label's size is
+already chosen. A list only appears when there is more than one to choose from.
+
+-}
 destination : Model -> Run -> Html Msg
 destination model run =
     let
-        configured =
+        printers =
             Api.withDefault [] model.printers
 
-        found =
-            Api.withDefault [] model.devices
+        current =
+            Update.printerFor model run.label run.destination
     in
     div [ class "run-section" ]
         [ div [ class "section-title" ] [ text "Printer" ]
-        , if List.isEmpty configured && List.isEmpty found then
-            p [ class "hint" ] [ text "No printer found or configured." ]
+        , case printers of
+            [] ->
+                noPrinter model
 
-          else
-            div []
-                [ select
+            [ only ] ->
+                p [ class "printer-only" ] [ text only.name ]
+
+            _ ->
+                select
                     [ class "select"
                     , onInput SetPrintDestination
                     , Attr.attribute "aria-label" "Printer"
                     ]
-                    (option [ value "", selected (run.destination == Nothing) ] [ text "Choose a printer" ]
-                        :: (group "Attached now" (List.map (deviceOption run) found)
-                                ++ group "Configured" (List.map (printerOption run) configured)
-                           )
-                    )
-                , div [ class "run-copies" ]
-                    [ label [ class "panel-label" ] [ text "Copies" ]
-                    , input
-                        [ class "input input-number numeric"
-                        , type_ "number"
-                        , Attr.min "1"
-                        , value run.copies
-                        , onInput SetPrintCopies
-                        ]
-                        []
-                    ]
+                    (List.map (printerOption current) printers)
+        , div [ class "run-copies" ]
+            [ label [ class "panel-label" ] [ text "Copies" ]
+            , input
+                [ class "input input-number numeric"
+                , type_ "number"
+                , Attr.min "1"
+                , value run.copies
+                , onInput SetPrintCopies
                 ]
+                []
+            ]
         ]
 
 
-group : String -> List (Html Msg) -> List (Html Msg)
-group name options =
-    if List.isEmpty options then
-        []
+{-| No printer set up yet: offer the ones plugged in, so one press adds a
+printer and selects it without a trip to settings.
+-}
+noPrinter : Model -> Html Msg
+noPrinter model =
+    case Api.withDefault [] model.devices of
+        [] ->
+            if model.devices == Loading then
+                p [ class "hint" ] [ text "Looking for printers…" ]
 
-    else
-        [ optgroup [ Attr.attribute "label" name ] options ]
+            else
+                noneAttached
+
+        devices ->
+            offerDevices devices
 
 
-deviceOption : Run -> Device -> Html Msg
-deviceOption run device =
-    option
-        [ value ("device:" ++ device.target)
-        , selected (run.destination == Just (Discovered device.target))
+noneAttached : Html Msg
+noneAttached =
+    p [ class "hint" ]
+        [ text "No label printer is attached. "
+        , a [ href "/settings" ] [ text "Printer settings" ]
         ]
-        [ text (Api.deviceName device) ]
 
 
-printerOption : Run -> Printer -> Html Msg
-printerOption run printer =
+offerDevices : List Api.Device -> Html Msg
+offerDevices devices =
+    div [ class "panel-notice" ]
+        (p [ class "hint" ] [ text "No printer is set up yet." ]
+            :: List.map
+                (\device ->
+                    button [ class "button button-primary", onClick (SetPrinter (Api.printerFromDevice device)) ]
+                        [ text ("Use " ++ Api.deviceName device) ]
+                )
+                devices
+        )
+
+
+printerOption : Maybe Printer -> Printer -> Html Msg
+printerOption current printer =
     option
         [ value ("printer:" ++ printer.id)
-        , selected (run.destination == Just (Configured printer.id))
+        , selected (Maybe.map .id current == Just printer.id)
         ]
         [ text printer.name ]
 
@@ -335,23 +359,9 @@ stockCheck model run =
             text ""
 
 
-{-| A configured printer, if that is what was chosen.
-
-A device picked straight from discovery has no stored settings, so there is
-nothing to check against — printing to it is deliberately still allowed, because
-plugging a printer in and pressing print is a thing people do.
-
--}
 chosenPrinter : Model -> Run -> Maybe Printer
 chosenPrinter model run =
-    case run.destination of
-        Just (Configured id) ->
-            Api.withDefault [] model.printers
-                |> List.filter (\p -> p.id == id)
-                |> List.head
-
-        _ ->
-            Nothing
+    Update.printerFor model run.label run.destination
 
 
 mediaName : Model -> String -> String
@@ -385,7 +395,7 @@ printButton model run =
         [ button
             [ class "button button-primary button-block button-icon"
             , onClick RunPrint
-            , disabled (run.destination == Nothing || run.printing || wrongStock || unfilled)
+            , disabled (chosenPrinter model run == Nothing || run.printing || wrongStock || unfilled)
             ]
             [ Icons.print
             , span []

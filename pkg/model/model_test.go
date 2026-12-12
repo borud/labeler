@@ -59,12 +59,12 @@ func TestNowIsMillisecondTruncated(t *testing.T) {
 }
 
 func TestRotationValid(t *testing.T) {
-	for _, r := range []model.Rotation{0, 90, 180, 270} {
+	for _, r := range []model.Rotation{0, 1, 45, 90, 180, 271, 359} {
 		if !r.Valid() {
 			t.Errorf("Rotation(%d).Valid() = false, want true", r)
 		}
 	}
-	for _, r := range []model.Rotation{-90, 1, 45, 89, 271, 360} {
+	for _, r := range []model.Rotation{-90, -1, 360, 450} {
 		if r.Valid() {
 			t.Errorf("Rotation(%d).Valid() = true, want false", r)
 		}
@@ -178,7 +178,7 @@ func TestObjectValidateRejects(t *testing.T) {
 	noID.ID = ""
 
 	badRotation := textObject()
-	badRotation.Rotation = 45
+	badRotation.Rotation = 360
 
 	negativeSize := textObject()
 	negativeSize.W = -1
@@ -409,11 +409,18 @@ func TestPrinterValidate(t *testing.T) {
 		t.Fatalf("valid printer rejected: %v", err)
 	}
 
+	// What discovery reports for a printer found through a Linux device.
+	devicePath := p
+	devicePath.Transport = "/dev/usb/lp1"
+	if err := devicePath.Validate(); err != nil {
+		t.Errorf("device path rejected: %v", err)
+	}
+
 	tests := []struct {
 		name  string
 		patch func(*model.Printer)
 	}{
-		{"no transport scheme", func(p *model.Printer) { p.Transport = "/dev/usb/lp0" }},
+		{"no transport scheme", func(p *model.Printer) { p.Transport = "printer.local" }},
 		{"density out of range", func(p *model.Printer) { p.Density = 16 }},
 		{"zero dpi", func(p *model.Printer) { p.DPI = 0 }},
 	}

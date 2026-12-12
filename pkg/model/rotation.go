@@ -5,12 +5,16 @@ import (
 	"strconv"
 )
 
-// Rotation is an object's rotation in degrees clockwise. The printer supports
-// only the four right angles — TSPL's rotation parameter takes 0, 90, 180 or
-// 270 and nothing else — so the designer must never produce anything else.
+// Rotation is an object's rotation in whole degrees clockwise, from 0 to 359.
+//
+// Any angle is allowed because the label is printed as a bitmap: the object is
+// drawn upright, turned dot by dot, and the result is what the printer gets.
+// TSPL's own rotation parameter, which takes only right angles, is never used.
+// The right angles are still special in one way — they turn the dot grid onto
+// itself, so they lose nothing — and the renderer treats them exactly.
 type Rotation int
 
-// The only rotations a TSPL printer can render.
+// The right angles, which rotate without resampling.
 const (
 	Rotate0   Rotation = 0
 	Rotate90  Rotation = 90
@@ -23,21 +27,22 @@ func (r Rotation) String() string {
 	return strconv.Itoa(int(r)) + " degrees"
 }
 
-// Valid reports whether r is one of the four supported right angles.
+// Valid reports whether r is a whole number of degrees in [0, 360).
 func (r Rotation) Valid() bool {
-	switch r {
-	case Rotate0, Rotate90, Rotate180, Rotate270:
-		return true
-	}
-	return false
+	return r >= 0 && r < 360
 }
 
 // Validate returns an error describing why r is not a usable rotation.
 func (r Rotation) Validate() error {
 	if !r.Valid() {
-		return fmt.Errorf("rotation must be 0, 90, 180 or 270, got %d", int(r))
+		return fmt.Errorf("rotation must be 0 to 359 degrees, got %d", int(r))
 	}
 	return nil
+}
+
+// Right reports whether r is one of the four right angles.
+func (r Rotation) Right() bool {
+	return r%90 == 0
 }
 
 // Swaps reports whether the rotation exchanges the width and height of a

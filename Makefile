@@ -1,7 +1,8 @@
 export COMPONENT := labeler
 
 BINARIES      := $(notdir $(patsubst %/,%,$(wildcard cmd/*/)))
-ARCHITECTURES := amd64 arm64
+# arm is 32-bit ARM for Raspbian, whose userland is armhf even on a 64-bit Pi.
+ARCHITECTURES := amd64 arm64 arm
 MAINTAINER    := $(shell git config user.name) <$(shell git config user.email)>
 export MAINTAINER
 
@@ -10,26 +11,28 @@ export MAINTAINER
 # static, which is what keeps deploying to the Raspberry Pi a copy of one file.
 NATIVE_CGO := $(if $(filter Darwin,$(shell uname -s)),1,0)
 
-TAG_VERSION := $(shell git describe --tags --abbrev=0 --match "$(COMPONENT)/*" 2>/dev/null || echo "unknown")
+# The package version. The build stamp after the + makes every package build
+# sort after the last one, so installing a newer .deb is always an upgrade.
+# Override with: make package VERSION=0.2.0
+VERSION         ?= 0.1.0
+BUILD_STAMP     := $(shell date -u +%Y%m%d%H%M)
+PACKAGE_VERSION ?= $(VERSION)+$(BUILD_STAMP)
+export PACKAGE_VERSION
+
+# Debian's names for the Go architectures. Raspbian's armhf targets ARMv6, so
+# the 32-bit build does too; it runs on every Pi.
+DEB_ARCH_amd64 := amd64
+DEB_ARCH_arm64 := arm64
+DEB_ARCH_arm   := armhf
+GOARM          := 6
+
 BUILD_TIME  := $(shell date +"%Y-%m-%dT%H:%M")
 COMMITHASH  := $(shell git rev-parse --verify HEAD 2>/dev/null || echo "unknown")
 BUILT_BY    := $(shell whoami)
 LINKER_OPTS := -X github.com/borud/labeler/pkg/appinfo.CommitHash=$(COMMITHASH) \
 	-X github.com/borud/labeler/pkg/appinfo.BuildTime=$(BUILD_TIME) \
-	-X github.com/borud/labeler/pkg/appinfo.TaggedVersion=$(TAG_VERSION) \
+	-X github.com/borud/labeler/pkg/appinfo.TaggedVersion=$(PACKAGE_VERSION) \
 	-X github.com/borud/labeler/pkg/appinfo.BuiltBy=$(BUILT_BY)
-
-ifeq ($(PACKAGE_CHANNEL),testing)
-  VERSION_FLAG := --testing
-else ifeq ($(PACKAGE_CHANNEL),local)
-  VERSION_FLAG := --local
-else
-  VERSION_FLAG :=
-endif
-
-ifneq ($(MAKECMDGOALS),install-tools)
-  $(if $(shell command -v ver 2>/dev/null),,$(error "ver" not found - run: make install-tools))
-endif
 
 # The Elm application is compiled into pkg/web/dist and embedded into the
 # binary, so the frontend must be built before any Go build.
@@ -53,11 +56,10 @@ ELM_OUTPUT       := pkg/web/dist/elm.js
 .PHONY: lint
 .PHONY: gosec
 .PHONY: count
-.PHONY: release
 .PHONY: package
 .PHONY: package-amd64
 .PHONY: package-arm64
-.PHONY: local-package
+.PHONY: package-arm
 .PHONY: clean
 .PHONY: fullclean
 .PHONY: install-deps
@@ -75,7 +77,7 @@ build-linux: frontend
 	@for arch in $(ARCHITECTURES); do \
 		for bin in $(BINARIES); do \
 			echo "*** building $$bin (linux/$$arch)" && \
-			cd cmd/$$bin && CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -ldflags "$(LINKER_OPTS)" -trimpath -o ../../bin/$$bin-$$arch-linux && cd ../..; \
+			cd cmd/$$bin && CGO_ENABLED=0 GOOS=linux GOARCH=$$arch GOARM=$(GOARM) go build -ldflags "-s -w $(LINKER_OPTS)" -trimpath -o ../../bin/$$bin-$$arch-linux && cd ../..; \
 		done \
 	done
 
@@ -86,14 +88,15 @@ $(ELM_OUTPUT): $(FRONTEND_SOURCES)
 		echo "*** frontend" && \
 		mkdir -p pkg/web/dist && \
 		cp -r web/public/. pkg/web/dist/ && \
-		cd web && elm make src/Main.elm --optimize --output=../pkg/web/dist/elm.js; \
+		cd web && out=$$(elm make src/Main.elm --optimize --output=../pkg/web/dist/elm.js 2>&1) || \
+			{ echo "$$out"; exit 1; }; \
 	fi
 
 # The editor's hit testing and drag arithmetic are pure functions precisely so
 # they can be checked here rather than by clicking around.
 frontend-test:
 	@echo "*** $@"
-	@cd web && elm-test
+	@cd web && out=$$(elm-test 2>&1) || { echo "$$out"; exit 1; }
 
 frontend-clean:
 	@echo "*** $@"
@@ -130,27 +133,15 @@ cleantest:
 count:
 	@gocloc --not-match-d='dist/' .
 
-release:
-	ver bump $(COMPONENT)
+# One .deb per architecture in dist/. The Pi at a Raspberry Pi wants the armhf one.
+package: $(addprefix package-,$(ARCHITECTURES))
 
-package-amd64: build-linux
-	@export PACKAGE_VERSION=$$(ver version $(VERSION_FLAG) $(COMPONENT)) && \
-		export GOARCH=amd64 && \
-		echo "*** packaging $(COMPONENT) $$PACKAGE_VERSION ($$GOARCH)" && \
-		mkdir -p dist && \
-		nfpm pkg --packager deb --config deb/nfpm.yaml --target dist/
-
-package-arm64: build-linux
-	@export PACKAGE_VERSION=$$(ver version $(VERSION_FLAG) $(COMPONENT)) && \
-		export GOARCH=arm64 && \
-		echo "*** packaging $(COMPONENT) $$PACKAGE_VERSION ($$GOARCH)" && \
-		mkdir -p dist && \
-		nfpm pkg --packager deb --config deb/nfpm.yaml --target dist/
-
-package: package-amd64 package-arm64
-
-local-package:
-	@$(MAKE) package PACKAGE_CHANNEL=local
+package-amd64 package-arm64 package-arm: package-%: build-linux
+	@echo "*** packaging $(COMPONENT) $(PACKAGE_VERSION) ($(DEB_ARCH_$*))"
+	@mkdir -p dist/stage
+	@cp bin/labelerd-$*-linux dist/stage/labelerd
+	@DEB_ARCH=$(DEB_ARCH_$*) nfpm pkg --packager deb --config deb/nfpm.yaml --target dist/
+	@rm -rf dist/stage
 
 clean: frontend-clean
 	@echo "*** cleaning"

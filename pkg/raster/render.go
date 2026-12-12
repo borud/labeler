@@ -104,18 +104,27 @@ func Render(label model.Label, fonts *FontSet) (*Result, error) {
 			result.Text[o.ID] = metrics
 		}
 
-		rotated, err := drawn.Rotated(o.Rotation)
+		rotated, footprint, err := drawn.rotated(o.Rotation)
 		if err != nil {
 			return nil, fmt.Errorf("object %q: %w", o.ID, err)
 		}
 
-		if isOpaque(o) {
-			canvas.DrawOpaque(rotated, o.X, o.Y)
-		} else {
+		switch {
+		case !isOpaque(o):
 			canvas.Draw(rotated, o.X, o.Y)
+		case footprint != nil:
+			canvas.drawWithin(rotated, footprint, o.X, o.Y)
+		default:
+			canvas.DrawOpaque(rotated, o.X, o.Y)
 		}
+
 		contentW, contentH := symbol.Content.X, symbol.Content.Y
-		if o.Rotation.Swaps() {
+		switch {
+		case !o.Rotation.Right():
+			// A symbol turned off the grid has no upright extent of its own
+			// left to report; the box it now occupies is the nearest thing.
+			contentW, contentH = rotated.Width, rotated.Height
+		case o.Rotation.Swaps():
 			contentW, contentH = contentH, contentW
 		}
 

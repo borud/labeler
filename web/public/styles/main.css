@@ -58,7 +58,7 @@
     --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
     --appbar-height: 48px;
-    --properties-height: 72px;
+    --properties-height: 164px;
     --statusbar-height: 40px;
     --rail-width: 224px;
     --panel-width: 360px;
@@ -383,17 +383,6 @@ p {
     flex-wrap: wrap;
     gap: 16px;
     margin-bottom: 20px;
-}
-
-.new-label {
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--gap);
-}
-
-.new-label-prompt {
-    color: var(--text-muted);
 }
 
 /* The library. Cards, because a label is recognised by looking at it. */

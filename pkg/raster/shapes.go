@@ -159,14 +159,28 @@ func (b *Bitmap) LineInBox(x, y, w, h, thickness int, dir model.LineDirection, i
 }
 
 // Rotated returns a copy of the bitmap rotated clockwise. The result has its
-// width and height swapped for 90 and 270 degrees.
+// width and height swapped for 90 and 270 degrees, and for any other angle is
+// the bounding box of the turned rectangle.
 //
 // Rotation happens after an object is drawn into its own bitmap, so an object's
 // declared width and height are always in its own coordinate space. A 100 x 30
 // text box rotated 90 degrees occupies 30 x 100 on the label.
 func (b *Bitmap) Rotated(r model.Rotation) (*Bitmap, error) {
+	out, _, err := b.rotated(r)
+	return out, err
+}
+
+// rotated is Rotated, and also returns the footprint of the turned rectangle
+// for angles that are not right angles: the dots of the result that came from
+// inside the source. The rest of the bounding box is corners the object does
+// not cover, which an opaque object must not paint over. For right angles the
+// whole result is covered and the footprint is nil.
+func (b *Bitmap) rotated(r model.Rotation) (*Bitmap, *Bitmap, error) {
 	if r == model.Rotate0 {
-		return b, nil
+		return b, nil, nil
+	}
+	if !r.Right() {
+		return b.rotatedFree(r)
 	}
 
 	w, h := b.Width, b.Height
@@ -176,7 +190,7 @@ func (b *Bitmap) Rotated(r model.Rotation) (*Bitmap, error) {
 
 	out, err := New(w, h)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	for sy := range b.Height {
@@ -196,7 +210,47 @@ func (b *Bitmap) Rotated(r model.Rotation) (*Bitmap, error) {
 			}
 		}
 	}
-	return out, nil
+	return out, nil, nil
+}
+
+// rotatedFree turns the bitmap by an angle that does not map the dot grid onto
+// itself. Each dot of the result looks up the source dot its centre falls in,
+// turned back: nearest neighbour, because the printer has no grey and a
+// smoothed rotation would only be thresholded back into the same dots with
+// ragged edges.
+func (b *Bitmap) rotatedFree(r model.Rotation) (*Bitmap, *Bitmap, error) {
+	sin, cos := math.Sincos(float64(r) * math.Pi / 180)
+	w, h := float64(b.Width), float64(b.Height)
+
+	outW := int(math.Ceil(math.Abs(w*cos) + math.Abs(h*sin) - 1e-9))
+	outH := int(math.Ceil(math.Abs(w*sin) + math.Abs(h*cos) - 1e-9))
+
+	out, err := New(outW, outH)
+	if err != nil {
+		return nil, nil, err
+	}
+	footprint, err := New(outW, outH)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	ox, oy := float64(outW)/2, float64(outH)/2
+	for y := range outH {
+		for x := range outW {
+			dx, dy := float64(x)+0.5-ox, float64(y)+0.5-oy
+			sx := int(math.Floor(dx*cos + dy*sin + w/2))
+			sy := int(math.Floor(-dx*sin + dy*cos + h/2))
+			if sx < 0 || sy < 0 || sx >= b.Width || sy >= b.Height {
+				continue
+			}
+
+			footprint.Set(x, y, true)
+			if b.Get(sx, sy) {
+				out.Set(x, y, true)
+			}
+		}
+	}
+	return out, footprint, nil
 }
 
 // eachDotIn applies inside to the centre of every dot in a rectangle, clipped

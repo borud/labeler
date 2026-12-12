@@ -198,7 +198,19 @@ func TestMediaCRUD(t *testing.T) {
 func TestListsAreArraysNotNull(t *testing.T) {
 	// A JSON null where the client expects an array is the kind of thing that
 	// works in every test and breaks on the empty installation.
-	srv, _ := newServer(t)
+	srv, db := newServer(t)
+
+	// A new database comes with default label sizes, so empty the table to
+	// see what an installation with none sends.
+	media, err := db.ListMedia(context.Background())
+	if err != nil {
+		t.Fatalf("ListMedia: %v", err)
+	}
+	for _, m := range media {
+		if err := db.DeleteMedia(context.Background(), m.ID); err != nil {
+			t.Fatalf("DeleteMedia: %v", err)
+		}
+	}
 
 	for _, path := range []string{"/api/media", "/api/labels", "/api/printers"} {
 		t.Run(path, func(t *testing.T) {
@@ -565,8 +577,18 @@ func TestPrinterWithoutASchemeIsRejected(t *testing.T) {
 	srv, _ := newServer(t)
 
 	decodeBody(t, do(t, http.MethodPost, srv.URL+"/api/printers", model.Printer{
-		Name: "bad", Transport: "/dev/usb/lp0",
+		Name: "bad", Transport: "printer.local",
 	}), http.StatusBadRequest, nil)
+}
+
+func TestPrinterAtADevicePathIsAccepted(t *testing.T) {
+	// A printer found through /dev/usb/lp* is reported by that path, and adding
+	// it from the settings page sends exactly that.
+	srv, _ := newServer(t)
+
+	decodeBody(t, do(t, http.MethodPost, srv.URL+"/api/printers", model.Printer{
+		Name: "Xprinter XP-420B", Transport: "/dev/usb/lp1",
+	}), http.StatusCreated, nil)
 }
 
 func TestListFonts(t *testing.T) {
@@ -888,5 +910,64 @@ func TestRotationSurvivesTheStore(t *testing.T) {
 	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/printers/"+created.ID, nil), http.StatusOK, &fetched)
 	if !fetched.Rotate180 {
 		t.Error("rotation was lost in the store")
+	}
+}
+
+func TestUploadedImagesArePrepared(t *testing.T) {
+	srv, _ := newServer(t)
+
+	jpeg, err := os.ReadFile("../raster/testdata/black.jpg")
+	if err != nil {
+		t.Fatalf("read sample: %v", err)
+	}
+
+	resp, err := http.Post(srv.URL+"/api/images", "image/jpeg", bytes.NewReader(jpeg))
+	if err != nil {
+		t.Fatalf("POST /api/images: %v", err)
+	}
+
+	var got struct {
+		Data []byte `json:"data"`
+	}
+	decodeBody(t, resp, http.StatusOK, &got)
+
+	if !raster.Prepared(got.Data) {
+		t.Error("the reply is not a prepared image")
+	}
+}
+
+func TestUploadingSomethingThatIsNotAnImageIsRefused(t *testing.T) {
+	srv, _ := newServer(t)
+
+	resp, err := http.Post(srv.URL+"/api/images", "text/plain", strings.NewReader("not an image"))
+	if err != nil {
+		t.Fatalf("POST /api/images: %v", err)
+	}
+	decodeBody(t, resp, http.StatusBadRequest, nil)
+}
+
+func TestSavingALabelPreparesItsImages(t *testing.T) {
+	// A label made before images were prepared on upload still carries the
+	// original. Saving it must bring the image down to size.
+	srv, _ := newServer(t)
+
+	jpeg, err := os.ReadFile("../raster/testdata/black.jpg")
+	if err != nil {
+		t.Fatalf("read sample: %v", err)
+	}
+
+	label := model.Label{
+		Name: "photo", DPI: model.DefaultDPI, WidthDots: 400, HeightDots: 320,
+		Objects: model.Objects{{
+			ID: "img", Kind: model.KindImage, X: 0, Y: 0, W: 100, H: 100,
+			Image: &model.ImageProps{Data: jpeg, Fit: model.FitContain, Dither: model.DitherFloydSteinberg},
+		}},
+	}
+
+	var created model.Label
+	decodeBody(t, do(t, http.MethodPost, srv.URL+"/api/labels", label), http.StatusCreated, &created)
+
+	if !raster.Prepared(created.Objects[0].Image.Data) {
+		t.Error("the stored image was not prepared")
 	}
 }

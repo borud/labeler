@@ -1,0 +1,33 @@
+[Unit]
+Description=Label designer and print server
+Documentation=https://github.com/borud/labeler
+After=network.target
+
+[Service]
+Type=simple
+User=labeler
+Group=labeler
+# The printer's /dev/usb/lp* devices belong to the lp group.
+SupplementaryGroups=lp
+EnvironmentFile=-/etc/default/labeler
+ExecStart=/usr/bin/labelerd --database=${LABELER_DATABASE} $LABELER_OPTS serve --listen=${LABELER_LISTEN}
+Restart=on-failure
+RestartSec=5
+
+# Creates /var/lib/labeler, owned by the service user.
+StateDirectory=labeler
+StateDirectoryMode=0750
+
+# Port 80 without running as root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+
+[Install]
+WantedBy=multi-user.target

@@ -190,6 +190,19 @@ func (b *Bitmap) DrawOpaque(src *Bitmap, x, y int) {
 	}
 }
 
+// drawWithin composites src onto b opaquely, but only where footprint is set.
+// A rotated opaque object owns the turned rectangle it covers, not the corners
+// of the bounding box around it.
+func (b *Bitmap) drawWithin(src, footprint *Bitmap, x, y int) {
+	for sy := range src.Height {
+		for sx := range src.Width {
+			if footprint.Get(sx, sy) {
+				b.Set(x+sx, y+sy, src.Get(sx, sy))
+			}
+		}
+	}
+}
+
 // TSPLBits returns the bitmap in the polarity the TSPL BITMAP command expects,
 // where a clear bit is a black dot. Padding bits past the end of each row are
 // set, so they print as nothing.

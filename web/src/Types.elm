@@ -1,5 +1,7 @@
 module Types exposing
     ( Align(..)
+    , bySize
+    , sizeName
     , CardFields
     , BarcodeData
     , DitherMode(..)
@@ -46,6 +48,8 @@ module Types exposing
     , decodeMedia
     , decodePrinter
     , ditherToString
+    , ditherFromString
+    , allDitherModes
     , dotsToMm
     , encodeLabel
     , encodeMedia
@@ -53,7 +57,8 @@ module Types exposing
     , kindOf
     , mmToDots
     , nextRotation
-    , rotationFromInt
+    , normalDegrees
+    , quarterTurned
     , rotationToInt
     , slotsIn
     , previewValues
@@ -119,8 +124,12 @@ dotsToMm dots dpi =
     toFloat dots / dotsPerMm dpi
 
 
-{-| The printer renders only right angles, so a free rotation control would let
-the user build labels that cannot print.
+{-| A quarter turn of the view on screen.
+
+Objects are not rotated with this: they turn by any whole number of degrees
+(see `quarterTurned`). The view only ever needs right angles, because it is
+turning the whole label to use the screen better.
+
 -}
 type Rotation
     = Rotate0
@@ -145,20 +154,23 @@ rotationToInt rotation =
             270
 
 
-rotationFromInt : Int -> Rotation
-rotationFromInt degrees =
-    case degrees of
-        90 ->
-            Rotate90
+{-| An object's rotation, in whole degrees clockwise, brought into 0 to 359.
+-}
+normalDegrees : Int -> Int
+normalDegrees degrees =
+    modBy 360 degrees
 
-        180 ->
-            Rotate180
 
-        270 ->
-            Rotate270
+{-| Whether an object turned by this many degrees lies closer to on its side
+than upright, so that its width runs down the label rather than across.
 
-        _ ->
-            Rotate0
+Exact for the right angles. For anything between, it is the nearest of them,
+which is what a resize handle on a turned object has to go on.
+
+-}
+quarterTurned : Int -> Bool
+quarterTurned degrees =
+    modBy 2 (round (toFloat (normalDegrees degrees) / 90)) == 1
 
 
 {-| Whether a rotation exchanges an object's width and height.
@@ -168,7 +180,7 @@ swapsAxes rotation =
     rotation == Rotate90 || rotation == Rotate270
 
 
-{-| Step to the next right angle. This is the only way the UI changes rotation.
+{-| Step to the next right angle.
 -}
 nextRotation : Rotation -> Rotation
 nextRotation rotation =
@@ -201,7 +213,7 @@ type alias Object =
     , y : Int
     , w : Int
     , h : Int
-    , rotation : Rotation
+    , rotation : Int
     , locked : Bool
     , hidden : Bool
     , props : Props
@@ -436,9 +448,29 @@ imageFitToString fit =
             "stretch"
 
 
+{-| How grey becomes dots. See model.DitherMode on the server for what each
+does; the names on the wire are the same.
+-}
 type DitherMode
     = DitherThreshold
     | DitherFloydSteinberg
+    | DitherAtkinson
+    | DitherStucki
+    | DitherBayer4
+    | DitherBayer8
+    | DitherHalftone
+
+
+allDitherModes : List DitherMode
+allDitherModes =
+    [ DitherFloydSteinberg
+    , DitherAtkinson
+    , DitherStucki
+    , DitherBayer4
+    , DitherBayer8
+    , DitherHalftone
+    , DitherThreshold
+    ]
 
 
 ditherToString : DitherMode -> String
@@ -446,6 +478,21 @@ ditherToString mode =
     case mode of
         DitherFloydSteinberg ->
             "floyd-steinberg"
+
+        DitherAtkinson ->
+            "atkinson"
+
+        DitherStucki ->
+            "stucki"
+
+        DitherBayer4 ->
+            "bayer4"
+
+        DitherBayer8 ->
+            "bayer8"
+
+        DitherHalftone ->
+            "halftone"
 
         DitherThreshold ->
             "threshold"
@@ -457,6 +504,15 @@ type alias ImageData =
     , dither : DitherMode
     , threshold : Int
     , invert : Bool
+
+    -- Tone before reduction. Zero for each is no change; a gamma of 0 is
+    -- read as 1 by the renderer.
+    , brightness : Int
+    , contrast : Int
+    , gamma : Float
+
+    -- Halftone dot pitch in dots; 0 is the renderer's default.
+    , cell : Int
     }
 
 
@@ -1116,6 +1172,25 @@ type alias Printer =
     }
 
 
+{-| Smallest first, by area.
+
+The store orders stock by name, and names sort as text: "100x150mm" before
+"30x20mm". Anyone picking a size is scanning for one, and sizes in order of
+size are where they expect to find it.
+
+-}
+bySize : List Media -> List Media
+bySize =
+    List.sortBy (\m -> ( m.widthMm * m.heightMm, m.widthMm ))
+
+
+{-| What stock is called when nobody has named it, in the form it is sold as.
+-}
+sizeName : Float -> Float -> String
+sizeName width height =
+    String.fromFloat width ++ "x" ++ String.fromFloat height ++ "mm"
+
+
 
 -- DECODERS
 
@@ -1158,7 +1233,7 @@ decodeObject =
         (D.field "y" D.int)
         (D.field "w" D.int)
         (D.field "h" D.int)
-        (D.map rotationFromInt (optional "rotation" D.int 0))
+        (D.map normalDegrees (optional "rotation" D.int 0))
         (D.map3 (\locked hidden props -> { locked = locked, hidden = hidden, props = props })
             (optional "locked" D.bool False)
             (optional "hidden" D.bool False)
@@ -1262,7 +1337,10 @@ decodeEllipse =
 
 decodeImage : D.Decoder ImageData
 decodeImage =
-    D.map5 ImageData
+    D.map5
+        (\data fit dither threshold invert ->
+            \tone -> ImageData data fit dither threshold invert tone.brightness tone.contrast tone.gamma tone.cell
+        )
         (optional "data" D.string "")
         (D.map
             (\s ->
@@ -1278,18 +1356,28 @@ decodeImage =
             )
             (optional "fit" D.string "contain")
         )
-        (D.map
-            (\s ->
-                if s == "floyd-steinberg" then
-                    DitherFloydSteinberg
-
-                else
-                    DitherThreshold
-            )
-            (optional "dither" D.string "threshold")
-        )
+        (D.map ditherFromString (optional "dither" D.string "threshold"))
         (optional "threshold" D.int 128)
         (optional "invert" D.bool False)
+        |> D.andThen
+            (\partial ->
+                D.map4 (\brightness contrast gamma cell -> partial { brightness = brightness, contrast = contrast, gamma = gamma, cell = cell })
+                    (optional "brightness" D.int 0)
+                    (optional "contrast" D.int 0)
+                    (optional "gamma" D.float 0)
+                    (optional "cell" D.int 0)
+            )
+
+
+{-| An unknown name is read as a threshold, which is what an absent one has
+always meant.
+-}
+ditherFromString : String -> DitherMode
+ditherFromString s =
+    allDitherModes
+        |> List.filter (\mode -> ditherToString mode == s)
+        |> List.head
+        |> Maybe.withDefault DitherThreshold
 
 
 decodeBarcode : D.Decoder BarcodeData
@@ -1478,7 +1566,7 @@ encodeObject object =
          , ( "y", E.int object.y )
          , ( "w", E.int object.w )
          , ( "h", E.int object.h )
-         , ( "rotation", E.int (rotationToInt object.rotation) )
+         , ( "rotation", E.int (normalDegrees object.rotation) )
          , ( "locked", E.bool object.locked )
          , ( "hidden", E.bool object.hidden )
          ]
@@ -1540,6 +1628,10 @@ encodeProps props =
                 , ( "dither", E.string (ditherToString data.dither) )
                 , ( "threshold", E.int data.threshold )
                 , ( "invert", E.bool data.invert )
+                , ( "brightness", E.int data.brightness )
+                , ( "contrast", E.int data.contrast )
+                , ( "gamma", E.float data.gamma )
+                , ( "cell", E.int data.cell )
                 ]
             )
 

@@ -3,13 +3,17 @@ package model
 import (
 	"fmt"
 	"net/url"
+	"strings"
 )
 
 // Printer is a configured output device.
 //
 // Transport is a URL naming how to reach it rather than a device handle, so a
 // printer can be configured on a machine that is not currently attached to it
-// and so tests can point at a discard or file sink.
+// and so tests can point at a discard or file sink. An absolute device path
+// such as /dev/usb/lp0 is also accepted: it is what discovery reports for a
+// printer found through a Linux character device, and the driver takes it as
+// shorthand for dev:///dev/usb/lp0.
 type Printer struct {
 	ID        string `db:"id"         json:"id"`
 	Name      string `db:"name"       json:"name"`
@@ -26,7 +30,7 @@ type Printer struct {
 	// MediaID is the stock currently loaded in the printer. Empty means nobody
 	// has said, which is different from saying it is loaded with nothing: the
 	// application warns on a mismatch and stays quiet when it does not know.
-	MediaID string `db:"media_id" json:"mediaId"`
+	MediaID   string   `db:"media_id" json:"mediaId"`
 	CreatedAt UnixTime `db:"created_at" json:"createdAt"`
 	UpdatedAt UnixTime `db:"updated_at" json:"updatedAt"`
 }
@@ -37,12 +41,8 @@ func (p Printer) Validate() error {
 		return fmt.Errorf("printer has no id")
 	}
 
-	u, err := url.Parse(p.Transport)
-	if err != nil {
-		return fmt.Errorf("printer %q: transport %q: %w", p.ID, p.Transport, err)
-	}
-	if u.Scheme == "" {
-		return fmt.Errorf("printer %q: transport %q has no scheme", p.ID, p.Transport)
+	if err := validTransport(p.Transport); err != nil {
+		return fmt.Errorf("printer %q: %w", p.ID, err)
 	}
 
 	if p.DPI <= 0 {
@@ -50,6 +50,22 @@ func (p Printer) Validate() error {
 	}
 	if p.Density < 0 || p.Density > 15 {
 		return fmt.Errorf("printer %q: density must be 0-15, got %d", p.ID, p.Density)
+	}
+	return nil
+}
+
+// validTransport accepts a URL with a scheme, or an absolute device path.
+func validTransport(transport string) error {
+	if strings.HasPrefix(transport, "/") {
+		return nil
+	}
+
+	u, err := url.Parse(transport)
+	if err != nil {
+		return fmt.Errorf("transport %q: %w", transport, err)
+	}
+	if u.Scheme == "" {
+		return fmt.Errorf("transport %q is neither a URL nor a device path", transport)
 	}
 	return nil
 }

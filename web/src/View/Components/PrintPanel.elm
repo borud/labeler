@@ -12,9 +12,9 @@ the label already refers to rather than offering a form for declaring things.
 
 -}
 
-import Api exposing (Destination(..), Device, RemoteData(..))
+import Api exposing (RemoteData(..))
 import Dict
-import Html exposing (Html, a, button, div, input, label, option, optgroup, p, select, span, text)
+import Html exposing (Html, a, button, div, input, label, option, p, select, span, text)
 import Html.Attributes as Attr exposing (class, classList, disabled, href, placeholder, selected, title, type_, value)
 import Html.Events exposing (onClick, onInput)
 import Model exposing (Editor, Model)
@@ -221,145 +221,112 @@ setting name controls =
 destination : Model -> Editor -> Html Msg
 destination model editor =
     let
-        configured =
+        printers =
             Api.withDefault [] model.printers
 
-        found =
-            Api.withDefault [] model.devices
+        current =
+            chosen model editor
     in
     div [ class "panel-section" ]
-        [ sectionTitle "Destination" Nothing
-        , if List.isEmpty configured && List.isEmpty found then
-            div [ class "panel-notice" ]
-                [ p [ class "hint" ] [ text "No printer found or configured." ]
-                , a [ class "button", href "/settings" ] [ text "Add one" ]
-                ]
+        [ sectionTitle "Printer" Nothing
+        , case printers of
+            [] ->
+                noPrinter model
 
-          else
-            div []
-                [ div [ class "panel-field" ]
-                    [ label [ class "panel-label" ] [ text "Printer" ]
-                    , select
-                        [ class "select"
-                        , onInput SelectDestination
-                        , Attr.attribute "aria-label" "Printer"
-                        ]
-                        (group "Attached now" (List.map (deviceOption editor) found)
-                            ++ group "Configured" (List.map (printerOption editor) configured)
+            _ ->
+                div []
+                    [ div [ class "panel-field" ]
+                        (case printers of
+                            [ only ] ->
+                                [ p [ class "printer-only" ] [ text only.name ] ]
+
+                            _ ->
+                                [ label [ class "panel-label" ] [ text "Printer" ]
+                                , select
+                                    [ class "select"
+                                    , onInput SelectDestination
+                                    , Attr.attribute "aria-label" "Printer"
+                                    ]
+                                    (List.map (printerOption current) printers)
+                                ]
                         )
-                    ]
-                , chosenDetail model editor
-                , div [ class "panel-field" ]
-                    [ label [ class "panel-label" ] [ text "Copies" ]
-                    , input
-                        [ class "input input-number numeric"
-                        , type_ "number"
-                        , Attr.min "1"
-                        , value editor.copies
-                        , onInput SetCopies
+                    , div [ class "panel-field" ]
+                        [ label [ class "panel-label" ] [ text "Copies" ]
+                        , input
+                            [ class "input input-number numeric"
+                            , type_ "number"
+                            , Attr.min "1"
+                            , value editor.copies
+                            , onInput SetCopies
+                            ]
+                            []
                         ]
-                        []
                     ]
-                ]
         ]
 
 
-{-| Only label a group when there is something in it, and only when both kinds
-are present — a single list of printers does not need a heading over it.
+{-| No printer set up yet.
+
+A label printer that is plugged in is offered right here, and one press adds
+it and makes it the one this label goes to. Sending someone to settings to add
+the printer they can see is attached would be a detour with nothing to decide
+at the end of it.
+
 -}
-group : String -> List (Html Msg) -> List (Html Msg)
-group name options =
-    if List.isEmpty options then
-        []
+noPrinter : Model -> Html Msg
+noPrinter model =
+    case Api.withDefault [] model.devices of
+        [] ->
+            if model.devices == Loading then
+                p [ class "hint" ] [ text "Looking for printers…" ]
 
-    else
-        [ optgroup [ Attr.attribute "label" name ] options ]
+            else
+                noneAttached
+
+        devices ->
+            offerDevices devices
 
 
-deviceOption : Editor -> Device -> Html Msg
-deviceOption editor device =
-    option
-        [ value ("device:" ++ device.id)
-        , selected (editor.destination == Just (Discovered device.id))
+noneAttached : Html Msg
+noneAttached =
+    div [ class "panel-notice" ]
+        [ p [ class "hint" ] [ text "No label printer is attached. Plug one in and it will appear here." ]
+        , a [ class "button", href "/settings" ] [ text "Printer settings" ]
         ]
-        [ text (Api.deviceName device) ]
 
 
-printerOption : Editor -> Printer -> Html Msg
-printerOption editor printer =
+offerDevices : List Api.Device -> Html Msg
+offerDevices devices =
+    div [ class "panel-notice" ]
+        (p [ class "hint" ] [ text "No printer is set up yet." ]
+            :: List.map
+                (\device ->
+                    button [ class "button button-primary", onClick (SetPrinter (Api.printerFromDevice device)) ]
+                        [ text ("Use " ++ Api.deviceName device) ]
+                )
+                devices
+        )
+
+
+printerOption : Maybe Printer -> Printer -> Html Msg
+printerOption current printer =
     option
         [ value ("printer:" ++ printer.id)
-        , selected (editor.destination == Just (Configured printer.id))
+        , selected (Maybe.map .id current == Just printer.id)
         ]
         [ text printer.name ]
 
 
-{-| What the chosen destination actually is.
+{-| The printer the button would print to.
 
-A printer named "XP-420B" tells you nothing about where the bytes go, and this
-application can just as easily write them to a file. Showing the target means
-nobody discovers by inspecting a stack of blank labels that they were printing
-into /tmp.
-
--}
-chosenDetail : Model -> Editor -> Html Msg
-chosenDetail model editor =
-    case chosen model editor of
-        Just ( name, target ) ->
-            div [ class "print-detail" ]
-                [ span [ class "printer-name" ] [ text name ]
-                , span [ class "printer-transport mono", title target ] [ text target ]
-                ]
-
-        Nothing ->
-            p [ class "hint" ] [ text "Choose a printer." ]
-
-
-{-| The name and target of the destination that would be used.
-
-Nothing chosen falls back to the only candidate, which is the common
-installation. The fallback lives here and in Update because the view has to show
-the user what the button is about to do.
+Printers are named in settings and the one loaded with this label's size is
+chosen without being asked, so a list only appears when there is more than one
+to choose from.
 
 -}
-chosen : Model -> Editor -> Maybe ( String, String )
+chosen : Model -> Editor -> Maybe Printer
 chosen model editor =
-    let
-        configured =
-            Api.withDefault [] model.printers
-
-        found =
-            Api.withDefault [] model.devices
-
-        storedByID id =
-            configured
-                |> List.filter (\p -> p.id == id)
-                |> List.head
-                |> Maybe.map (\p -> ( p.name, p.transport ))
-
-        byID id =
-            found
-                |> List.filter (\d -> d.id == id)
-                |> List.head
-                |> Maybe.map (\d -> ( Api.deviceName d, d.target ))
-    in
-    case editor.destination of
-        Just (Configured id) ->
-            storedByID id
-
-        Just (Discovered id) ->
-            byID id
-
-        Nothing ->
-            case ( configured, found ) of
-                ( [ only ], _ ) ->
-                    Just ( only.name, only.transport )
-
-                ( [], [ only ] ) ->
-                    Just ( Api.deviceName only, only.target )
-
-                _ ->
-                    Nothing
+    Update.printerFor model editor.label editor.destination
 
 
 printButton : Model -> Editor -> Html Msg
@@ -382,15 +349,11 @@ printButton model editor =
         ]
         [ Icons.print
         , span []
+            -- Saving has its own button at the top. This one says what it is
+            -- for, and saves on the way without making a point of it.
             [ text
-                (if editor.saving then
-                    "Saving…"
-
-                 else if unfilled then
+                (if unfilled then
                     "Fill in and print…"
-
-                 else if editor.dirty then
-                    "Save and print"
 
                  else
                     "Print"
@@ -410,9 +373,6 @@ explanation : Model -> Editor -> Html Msg
 explanation model editor =
     if not (List.isEmpty (Types.missingValues editor.label Dict.empty)) then
         p [ class "hint" ] [ text "Some fields have no value yet." ]
-
-    else if editor.dirty then
-        p [ class "hint" ] [ text "The changes are saved on the way: the printer works from the stored label." ]
 
     else if chosen model editor == Nothing then
         text ""

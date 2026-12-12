@@ -12,28 +12,41 @@ it is the label.
 
 import Api exposing (RemoteData(..))
 import Dict
-import Html exposing (Html, button, div, h1, h2, img, p, span, text)
-import Html.Attributes as Attr exposing (class, src, title)
-import Html.Events exposing (onClick)
-import Model exposing (Model)
-import Types exposing (Label, Media, Printer)
+import Html exposing (Html, button, div, form, h1, h2, img, input, label, p, span, text)
+import Html.Attributes as Attr exposing (class, id, placeholder, src, title, type_, value)
+import Html.Events exposing (onClick, onInput, onSubmit, stopPropagationOn)
+import Json.Decode as D
+import Model exposing (Model, NewLabel)
+import Types exposing (Label)
 import Update exposing (Msg(..))
 import View.Components.AppBar as AppBar
 import View.Components.Icons as Icons
 import View.Components.Remote as Remote
+import View.Components.SizePicker as SizePicker
 
 
-view : Model -> Html Msg
-view model =
+view : Model -> Maybe NewLabel -> Html Msg
+view model dialog =
     div [ class "page" ]
         [ AppBar.view model []
         , div [ class "browse" ]
             [ div [ class "browse-header" ]
                 [ h1 [] [ text "Labels" ]
-                , newLabel model
+                , button
+                    [ class "button button-primary button-icon"
+                    , onClick OpenNewLabel
+                    , Attr.disabled (not (loaded model.media))
+                    ]
+                    [ Icons.plus, text "New label" ]
                 ]
             , Remote.view model.labels (labelGrid model)
             ]
+        , case dialog of
+            Just d ->
+                newLabelDialog model d
+
+            Nothing ->
+                text ""
         ]
 
 
@@ -41,106 +54,75 @@ view model =
 -- MAKING ONE
 
 
+loaded : RemoteData a -> Bool
+loaded data =
+    case data of
+        Success _ ->
+            True
+
+        _ ->
+            False
+
+
 {-| Starting a label means choosing what it will be printed on.
 
-The stock loaded in a printer is offered first and on its own, because it is
-almost always the answer: someone making a label is usually making it for the
-roll that is in the machine. Everything else defined is behind "another size",
-which keeps the common case one press and the rest available.
+A dialog rather than a row of buttons, because the choice is a picture: sizes
+are told apart by their shape, and a size that is not there yet can be defined
+without leaving. The stock loaded in the printer is already selected, so the
+common case is still one press of Enter.
 
 -}
-newLabel : Model -> Html Msg
-newLabel model =
-    case model.media of
-        Success [] ->
-            p [ class "hint" ] [ text "Define some label stock before creating a label." ]
+newLabelDialog : Model -> NewLabel -> Html Msg
+newLabelDialog model dialog =
+    div [ class "modal-scrim", onClick CloseNewLabel ]
+        [ form
+            [ class "modal modal-wide"
+            , Attr.attribute "role" "dialog"
+            , Attr.attribute "aria-modal" "true"
+            , Attr.attribute "aria-labelledby" "new-label-title"
+            , onSubmit ConfirmNewLabel
 
-        Success stock ->
-            div [ class "new-label" ]
-                (case loadedStock model stock of
-                    Just ( media, printer ) ->
-                        button
-                            [ class "button button-primary"
-                            , onClick (CreateLabel media.id)
-                            , title ("The stock loaded in " ++ printer.name ++ ".")
-                            ]
-                            [ text ("New label on " ++ media.name) ]
-                            :: span [ class "new-label-prompt" ] [ text "or" ]
-                            :: List.map (otherStock media) stock
-
-                    Nothing ->
-                        span [ class "new-label-prompt" ] [ text "New label on" ]
-                            :: List.map (otherStock emptyMedia) stock
-                )
-
-        _ ->
-            text ""
-
-
-{-| The stock in the machine, if exactly one printer says what it is loaded
-with.
-
-Two printers loaded with different rolls have no single answer, so nothing is
-offered rather than one of them being guessed at. Two loaded with the same roll
-do have an answer, and it is the same either way.
-
--}
-loadedStock : Model -> List Media -> Maybe ( Media, Printer )
-loadedStock model stock =
-    let
-        loaded =
-            Api.withDefault [] model.printers
-                |> List.filter (\p -> p.mediaId /= "")
-
-        distinct =
-            loaded |> List.map .mediaId |> unique
-    in
-    case ( distinct, loaded ) of
-        ( [ only ], first :: _ ) ->
-            stock
-                |> List.filter (\m -> m.id == only)
-                |> List.head
-                |> Maybe.map (\media -> ( media, first ))
-
-        _ ->
-            Nothing
-
-
-unique : List String -> List String
-unique =
-    List.foldl
-        (\name acc ->
-            if List.member name acc then
-                acc
-
-            else
-                acc ++ [ name ]
-        )
-        []
-
-
-otherStock : Media -> Media -> Html Msg
-otherStock loaded media =
-    if media.id == loaded.id then
-        text ""
-
-    else
-        button
-            [ class "button"
-            , onClick (CreateLabel media.id)
-            , title (dimensions media)
+            -- The scrim dismisses; the sheet on top of it must not.
+            , stopPropagationOn "click" (D.succeed ( NoOp, True ))
             ]
-            [ text media.name ]
-
-
-emptyMedia : Media
-emptyMedia =
-    { id = "", name = "", widthMm = 0, heightMm = 0, gapMm = 0, offsetMm = 0, kind = Types.MediaGap }
-
-
-dimensions : Media -> String
-dimensions media =
-    String.fromFloat media.widthMm ++ " × " ++ String.fromFloat media.heightMm ++ " mm"
+            [ div [ class "modal-head" ]
+                [ div [ class "modal-title", id "new-label-title" ] [ text "New label" ]
+                , button
+                    [ type_ "button"
+                    , class "modal-close"
+                    , onClick CloseNewLabel
+                    , Attr.attribute "aria-label" "Close"
+                    ]
+                    [ text "×" ]
+                ]
+            , div [ class "modal-body" ]
+                [ div [ class "modal-field" ]
+                    [ label [ class "panel-label", Attr.for "new-label-name" ] [ text "Name" ]
+                    , input
+                        [ class "input"
+                        , id "new-label-name"
+                        , value dialog.name
+                        , placeholder "Untitled"
+                        , onInput SetNewLabelName
+                        ]
+                        []
+                    ]
+                , div [ class "modal-field" ]
+                    [ span [ class "panel-label" ] [ text "Label size" ]
+                    , SizePicker.view model (SizePicker.Choosing dialog.mediaId) dialog.custom
+                    ]
+                ]
+            , div [ class "modal-foot" ]
+                [ button [ type_ "button", class "button", onClick CloseNewLabel ] [ text "Cancel" ]
+                , button
+                    [ type_ "submit"
+                    , class "button button-primary"
+                    , Attr.disabled (dialog.mediaId == "" || dialog.custom /= Nothing)
+                    ]
+                    [ text "Create label" ]
+                ]
+            ]
+        ]
 
 
 

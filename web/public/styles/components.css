@@ -171,22 +171,48 @@
 
 /* THE PROPERTIES BAR
  *
- * A fixed height, divided into titled segments. When there are more controls
- * than fit — a text object has a dozen — the bar scrolls sideways rather than
- * growing, because growing would move the canvas.
+ * A fixed height in two rows of titled segments: what every object has on top,
+ * what this kind of object has underneath. A text object has a dozen controls,
+ * and one row gave them the width left over after position and alignment,
+ * which was none. Neither row grows, because growing would move the canvas; a
+ * row scrolls sideways only when the window is too narrow for it.
  */
 
 .properties {
-    align-items: stretch;
     background: var(--zone-properties);
     box-shadow: var(--shadow-sm);
     display: flex;
     flex: 0 0 var(--properties-height);
+    flex-direction: column;
     height: var(--properties-height);
-    overflow-x: auto;
-    overflow-y: hidden;
     position: relative;
     z-index: 2;
+}
+
+.properties-row {
+    align-items: stretch;
+    display: flex;
+    flex: 1 1 0;
+    min-height: 0;
+    padding: 10px 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+.properties-kind {
+    border-top: 1px solid var(--border);
+}
+
+/* The second row already has a title over every group, so a field's own label
+ * goes beside it rather than adding a third line of height to the row. */
+.properties-kind .micro {
+    align-items: center;
+    flex-direction: row;
+    gap: 6px;
+}
+
+.properties-kind .segment-body {
+    align-items: center;
 }
 
 .properties-empty {
@@ -206,9 +232,9 @@
     display: flex;
     flex-direction: column;
     flex: none;
-    gap: 3px;
+    gap: 7px;
     justify-content: center;
-    padding: 0 16px;
+    padding: 0 20px;
 }
 
 .segment:last-child {
@@ -233,7 +259,7 @@
 .segment-body {
     align-items: flex-end;
     display: flex;
-    gap: var(--gap);
+    gap: 12px;
 }
 
 /* The value being edited is the widest field on the bar, but it is a width, not
@@ -242,26 +268,81 @@
     width: 220px;
 }
 
-/* The end of the bar stays against the right edge while the fields scroll under
- * it. It needs its own fill: it is painted over whatever is passing beneath. */
-.properties-tail {
-    background: var(--zone-properties);
-    box-shadow: -6px 0 8px -6px color-mix(in srgb, #2d2b2b 22%, transparent);
-    display: flex;
-    flex: none;
-    margin-left: auto;
-    position: sticky;
-    right: 0;
+/* On the second row the value being edited — a text object's words, a
+ * barcode's data — does take the space left over, and gives it back first when
+ * the window narrows: longer is better, but not at the price of pushing the
+ * other settings off the edge. */
+.properties-kind .segment-content {
+    flex: 1 1 auto;
+    min-width: 0;
 }
 
-.properties-tail .segment:first-child {
-    border-left: 1px solid var(--border);
+.properties-kind .segment-content .segment-body {
+    width: 100%;
+}
+
+.properties-kind .segment-content .micro:has(> .micro-control > .input:not(.input-number)) {
+    flex: 1 1 auto;
+    min-width: 170px;
+}
+
+.properties-kind .segment-content .micro:has(> .micro-control > .input:not(.input-number)) .micro-control {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.properties-kind .segment-content .micro-control .input:not(.input-number) {
+    min-width: 0;
+    width: 100%;
+}
+
+.segment-content:has(.text-content) {
+    min-width: 220px;
+}
+
+.segment-content .text-content {
+    height: 40px;
+    line-height: 1.3;
+    min-width: 0;
+    resize: none;
+    width: 100%;
+}
+
+.segment-content:has(.text-content) .segment-body {
+    align-items: stretch;
+}
+
+/* Bold and italic are drawn as the letters themselves, as in every text
+ * toolbar. */
+.glyph {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 15px;
+    line-height: 1;
+}
+
+.glyph-bold {
+    font-weight: 700;
+}
+
+.glyph-italic {
+    font-style: italic;
+}
+
+/* Degrees are up to three digits; the field does not need the width of a
+ * millimetre value with its decimals. */
+.micro-control .input-degrees {
+    width: 58px;
+}
+
+/* The toolbar is always there; with nothing selected its readout says so. */
+.unset-readout {
+    color: var(--text-faint);
 }
 
 .micro {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
 }
 
 .micro-label {
@@ -315,6 +396,23 @@
     height: 28px;
 }
 
+/* A fixed width, so the toolbar after it does not shift sideways between a
+ * short kind name and a long one, or between something and nothing selected. */
+.segment-selected {
+    width: 236px;
+}
+
+/* The toolbar row is fixed content, so it can be measured: four segments that
+ * fit a 1200-pixel window with these gutters, and not with wider ones. */
+.properties-row:first-child .segment {
+    padding: 0 16px;
+}
+
+.segment-selected .input-name {
+    flex: 1;
+    min-width: 0;
+}
+
 .selected-identity {
     align-items: center;
     display: flex;
@@ -331,6 +429,19 @@
     font-size: 12px;
     padding: 5px 0;
     white-space: nowrap;
+}
+
+/* Tone adjustments: a slider with its value beside it. */
+.slider {
+    accent-color: var(--accent);
+    width: 72px;
+}
+
+.slider-value {
+    color: var(--text-muted);
+    font-size: 11px;
+    min-width: 2.5em;
+    text-align: right;
 }
 
 /* What shrink-to-fit actually did. It is in the accent because it contradicts
@@ -940,34 +1051,29 @@
 }
 
 .panel-notice {
+    align-items: flex-start;
     background: var(--accent-wash);
     border-radius: var(--radius-card);
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
     margin-top: var(--gap);
     padding: 10px;
 }
 
 .panel-notice .hint {
-    margin-top: 0;
+    margin: 0;
 }
 
-.print-detail {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    margin-bottom: var(--gap);
+.panel-notice .button {
+    text-decoration: none;
 }
 
-.printer-name {
+/* The one printer set up, named rather than offered as a choice of one. */
+.printer-only {
     font-size: 12px;
     font-weight: 600;
-}
-
-.printer-transport {
-    color: var(--text-muted);
-    font-size: 11px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    margin: 0 0 var(--gap);
 }
 
 /* The action sits at the bottom of the panel and stays there, because it is the
@@ -983,41 +1089,114 @@
     text-align: center;
 }
 
-/* SETTINGS TABLES */
+/* PRINTERS
+ *
+ * One card for each printer, found by the scan rather than typed in, with the
+ * handful of settings that differ between rolls and machines laid out in a row.
+ */
 
-.table {
-    border-collapse: collapse;
-    width: 100%;
+.printer-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
 }
 
-.table th {
+.printer-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+}
+
+.printer-card-head {
+    align-items: center;
+    display: flex;
+    gap: 10px;
+    min-width: 0;
+}
+
+.printer-card-head .device-target {
+    flex: 1;
+}
+
+.printer-status {
+    align-items: center;
     color: var(--text-muted);
+    display: inline-flex;
+    font-size: 11px;
+    font-weight: 600;
+    gap: 6px;
+    white-space: nowrap;
+}
+
+.printer-status::before {
+    background: var(--border-strong);
+    border-radius: 50%;
+    content: "";
+    height: 8px;
+    width: 8px;
+}
+
+.printer-status.is-connected {
+    color: var(--text);
+}
+
+/* Green would be the one colour in the interface that means nothing else, so
+ * attached is the text colour with a filled dot, and absent is faint. */
+.printer-status.is-connected::before {
+    background: var(--text);
+}
+
+.printer-card.is-absent .printer-card-fields {
+    opacity: 0.75;
+}
+
+/* A printer found but not set up: what it is, and the one thing to do. */
+.printer-card-add {
+    align-items: center;
+    display: flex;
+    gap: 12px;
+    justify-content: space-between;
+}
+
+.printer-card-add .hint {
+    margin: 0;
+}
+
+.printer-card-fields {
+    align-items: flex-start;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--gap);
+}
+
+.printer-card-fields .inline-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.printer-card-fields .field-label {
+    color: var(--text-faint);
     font-size: 9px;
     font-weight: 700;
-    letter-spacing: 0.1em;
-    padding: 0 8px 6px;
-    text-align: left;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
 }
 
-.table td {
-    border-top: 1px solid var(--border);
-    padding: 7px 8px;
+.printer-card-fields .printer-name-input {
+    width: 200px;
 }
 
-.row-actions {
-    text-align: right;
-    width: 1%;
+.printer-card-fields .select {
+    width: 130px;
 }
 
-/* Printers found on this machine, offered to the add form below. */
-.detected {
-    margin-top: 16px;
-}
-
-.detected .section-title {
-    justify-content: flex-start;
-    gap: 12px;
+.printer-card-fields .input-number {
+    width: 80px;
 }
 
 .link-button {
@@ -1038,36 +1217,6 @@
     color: var(--text);
 }
 
-.device-list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.device-row {
-    align-items: center;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    display: flex;
-    gap: 12px;
-    padding: 8px 10px 8px 14px;
-}
-
-.device-main {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-width: 0;
-}
-
-.device-name {
-    font-size: 12px;
-    font-weight: 600;
-}
-
-/* The identifier that will be stored, shown before it is stored rather than
- * after. It is the thing that has to survive a replug, so it is worth seeing. */
 .device-target {
     color: var(--text-muted);
     font-size: 11px;
@@ -1084,47 +1233,6 @@
     font-weight: 600;
     padding: 2px 7px;
     white-space: nowrap;
-}
-
-.device-added {
-    color: var(--text-faint);
-    font-size: 11px;
-    font-weight: 600;
-}
-
-/* The add form is a row of fields ending in the button that submits it, so it
- * reads as one action rather than as a stack of unrelated boxes. */
-.inline-form {
-    align-items: flex-end;
-    border-top: 1px solid var(--border);
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--gap);
-    margin-top: 12px;
-    padding-top: 14px;
-}
-
-.inline-form .inline-field {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-}
-
-.inline-form .field-label {
-    color: var(--text-faint);
-    font-size: 9px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-}
-
-.inline-form .input,
-.inline-form .select {
-    width: 150px;
-}
-
-.inline-form .input.mono {
-    width: 220px;
 }
 
 /* THE PRINT SCREEN
@@ -1207,10 +1315,10 @@
 
 /* THE MODAL
  *
- * One thing uses one: configuring a printer. A printer is a physical object
- * whose settings have to match how it is actually set up, and getting one wrong
- * wastes labels rather than pixels. That is worth blocking for. Nothing that
- * merely reports — a save, a notice — gets one.
+ * One thing uses one: starting a label. What roll a label is for is a decision
+ * about something physical, and getting it wrong wastes labels rather than
+ * pixels. That is worth blocking for. Nothing that merely reports — a save, a
+ * notice — gets one.
  */
 
 .modal-scrim {
@@ -1275,36 +1383,11 @@
     gap: 3px;
 }
 
-.modal-row {
-    display: flex;
-    gap: var(--gap);
-}
-
-.modal-row > * {
-    flex: 1;
-}
-
-.modal-field .hint {
-    margin-top: 4px;
-}
-
-/* Defining a roll without leaving the printer that is loaded with it. */
-.modal-substep {
-    background: var(--bg);
-    border-radius: var(--radius-card);
-    margin-top: 4px;
-    padding: 12px;
-}
-
-.modal-substep .inline-form {
-    border-top: none;
-    margin-top: 0;
-    padding-top: 0;
-}
-
-.modal-substep .inline-form .input,
-.modal-substep .inline-form .select {
-    width: 110px;
+/* Wide enough for a row of size tiles without the dialog turning into a
+ * page. */
+.modal-wide {
+    max-width: 100%;
+    width: 640px;
 }
 
 .modal-foot {
@@ -1315,47 +1398,241 @@
     padding: 12px 16px;
 }
 
-.clickable-row {
+/* THE SIZE PICKER
+ *
+ * Every size drawn as an outline on one shared scale, so sizes are compared by
+ * shape before anyone reads a number. Selection uses the accent, which is what
+ * the accent is reserved for.
+ */
+
+.size-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.size-grid {
+    display: grid;
+    gap: var(--gap);
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+}
+
+.size-tile {
+    align-items: center;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-card);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    font-family: inherit;
+    gap: 2px;
+    padding: 10px 8px 8px;
+    position: relative;
+    text-align: center;
+}
+
+button.size-tile {
     cursor: pointer;
 }
 
-.clickable-row:hover {
-    background: var(--bg);
+button.size-tile:hover {
+    background: var(--surface-sunken);
 }
 
-.unset {
+.size-tile:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+}
+
+.size-tile.is-selected {
+    background: var(--accent-wash);
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.size-tile-shape {
+    align-items: center;
+    color: var(--text-muted);
+    display: flex;
+    height: 64px;
+    justify-content: center;
+    margin-bottom: 4px;
+    width: 64px;
+}
+
+.size-outline {
+    height: 64px;
+    overflow: visible;
+    width: 64px;
+}
+
+/* A label is white stock whatever the theme, so the outline is filled like
+ * one: it reads as a label rather than as a hole. */
+.size-outline rect {
+    fill: var(--canvas-handle-fill);
+    stroke: var(--text-muted);
+    stroke-width: 1.5px;
+    vector-effect: non-scaling-stroke;
+}
+
+.size-tile.is-selected .size-outline rect {
+    stroke: var(--accent);
+}
+
+.size-tile-dims {
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.size-tile-meta {
+    color: var(--text-muted);
+    font-size: 11px;
+    min-height: 1.3em;
+}
+
+/* The new-size tile is an invitation rather than a size, so it is drawn
+ * dashed until there is a size in it. */
+.size-tile-custom {
+    border-style: dashed;
+}
+
+.size-tile-custom.is-selected {
+    border-style: solid;
+}
+
+.size-tile-remove {
+    background: none;
+    border: none;
+    border-radius: var(--radius-btn);
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 16px;
+    line-height: 1;
+    opacity: 0;
+    padding: 2px 6px;
+    position: absolute;
+    right: 2px;
+    top: 2px;
+}
+
+.size-tile:hover .size-tile-remove,
+.size-tile-remove:focus-visible {
+    opacity: 1;
+}
+
+.size-tile-remove:hover {
+    background: var(--surface-sunken);
+    color: var(--danger);
+}
+
+@media (hover: none) {
+    .size-tile-remove {
+        opacity: 1;
+    }
+}
+
+.size-custom {
+    background: var(--bg);
+    border-radius: var(--radius-card);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px;
+}
+
+.size-custom-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--gap);
+}
+
+.size-custom-fields .inline-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.size-custom-fields .field-label {
     color: var(--text-faint);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.size-custom-fields .input-number {
+    width: 88px;
+}
+
+.size-custom-fields .select {
+    width: 120px;
+}
+
+.size-custom-fields .input:not(.input-number) {
+    width: 140px;
+}
+
+.size-custom-actions {
+    align-items: center;
+    display: flex;
+    gap: var(--gap);
+    justify-content: flex-end;
 }
 
 /* THE NOTICE
  *
- * A strip under the app bar rather than a modal. Modals are right for anything
- * that blocks — a wrong stock, an overlapping serial range — and wrong for
- * "Saved", which needs no decision and would cost a dismissal every time.
+ * A drawer that rises from the bottom edge rather than a modal. Modals are
+ * right for anything that blocks — a wrong stock, an overlapping serial range —
+ * and wrong for "Sent to the printer", which needs no decision and would cost a
+ * dismissal every time. So a notice like that goes away by itself; only a
+ * problem waits to be closed.
  *
  * It floats over the interface instead of taking a band of its own, because a
- * band appearing at the top pushes every zone below it down by its own height.
- * The properties bar is a fixed height precisely so that the canvas does not
- * move; a notice that moved the whole application would undo that for the sake
- * of one line of text.
+ * band appearing pushes every zone beside it by its own height. The properties
+ * bar is a fixed height precisely so that the canvas does not move; a notice
+ * that moved the whole application would undo that for the sake of one line of
+ * text. The bottom is where it covers least: the status strip, briefly, rather
+ * than the properties someone is in the middle of editing.
  */
 
 .notice {
     align-items: center;
+    animation: notice-rise 180ms ease-out;
     border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    box-shadow: var(--shadow-md);
+    border-bottom: none;
+    border-radius: var(--radius-card) var(--radius-card) 0 0;
+    bottom: 0;
+    box-shadow: var(--shadow-lg);
     display: flex;
     font-size: 12px;
     gap: var(--gap);
     justify-content: center;
     left: 50%;
-    max-width: min(560px, calc(100vw - 32px));
-    padding: 8px 10px 8px 16px;
+    max-width: calc(100vw - 32px);
+    min-width: min(420px, calc(100vw - 32px));
+    padding: 12px 12px 14px 20px;
     position: fixed;
-    top: calc(var(--appbar-height) + 12px);
     transform: translateX(-50%);
     z-index: 50;
+}
+
+@keyframes notice-rise {
+    from {
+        transform: translate(-50%, 100%);
+    }
+
+    to {
+        transform: translate(-50%, 0);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .notice {
+        animation: none;
+    }
 }
 
 .notice-info {
@@ -1377,4 +1654,214 @@
     font-size: 15px;
     line-height: 1;
     padding: 0 4px;
+}
+
+/* THE APP BAR'S LINE BREAK
+ *
+ * Nothing on a wide screen; on a narrow one it starts a second row. See the
+ * phone layout below.
+ */
+.appbar-break {
+    display: none;
+}
+
+/* PHONES
+ *
+ * The desktop layout is zones side by side at fixed heights, which is what keeps
+ * the canvas still on a desk and what makes it unusable on a phone: three
+ * columns into 390 pixels leaves the label no room at all. Below this width the
+ * page becomes one column that scrolls, in the order the work is done — the
+ * label, the settings of what is selected on it, what can be added, and where it
+ * prints.
+ */
+@media (max-width: 760px) {
+    .app,
+    .page,
+    .editor {
+        height: auto;
+        min-height: 100%;
+    }
+
+    /* The app bar: the mark instead of the name, and anything a screen adds on
+     * a row of its own. */
+    .appbar {
+        flex: none;
+        flex-wrap: wrap;
+        gap: 0 8px;
+        height: auto;
+        padding-right: 0;
+    }
+
+    .brand {
+        min-height: var(--appbar-height);
+        padding: 0 12px;
+    }
+
+    .brand-name {
+        display: none;
+    }
+
+    .nav {
+        border-right: none;
+        min-height: var(--appbar-height);
+        padding-right: 0;
+    }
+
+    .nav-item {
+        padding: 2px 10px 0;
+    }
+
+    .appbar-break {
+        display: block;
+        flex-basis: 100%;
+        height: 0;
+    }
+
+    .appbar-break ~ * {
+        margin-bottom: 8px;
+    }
+
+    .appbar-break + * {
+        margin-left: 12px;
+    }
+
+    .appbar-spacer {
+        display: none;
+    }
+
+    .document-name {
+        flex: 1 1 120px;
+        max-width: none;
+        min-width: 0;
+    }
+
+    .appbar > .button:last-child {
+        margin-right: 12px;
+    }
+
+    /* The editor: its zones join one column, the label first. */
+    .editor-body {
+        display: contents;
+    }
+
+    /* As tall as the label needs, up to most of the screen: a wide label
+     * should not sit in a band of empty grey. */
+    .zone-canvas {
+        flex: none;
+        height: auto;
+        order: 1;
+    }
+
+    .canvas-scroll {
+        flex: none;
+        max-height: 65vh;
+        padding: 12px;
+    }
+
+    .properties {
+        box-shadow: none;
+        flex: none;
+        height: auto;
+        order: 2;
+    }
+
+    /* Rows grow with what is in them. The desktop shares a fixed height out
+     * between them, which in a column that grows collapses both to nothing
+     * and lets their contents spill over whatever comes next. */
+    .properties-row {
+        flex: none;
+        flex-wrap: wrap;
+        overflow: visible;
+        padding: 4px 0;
+    }
+
+    /* A group is as wide as the screen at most, and wraps its fields inside
+     * that rather than pushing past the edge. */
+    .segment,
+    .properties-row:first-child .segment {
+        border-right: none;
+        max-width: 100%;
+        min-width: 0;
+        padding: 8px 12px;
+    }
+
+    .micro-control .input-number {
+        width: 58px;
+    }
+
+    .statusbar {
+        flex: none;
+        flex-wrap: wrap;
+        height: auto;
+        min-height: var(--statusbar-height);
+        row-gap: 4px;
+    }
+
+    .action-row {
+        flex-wrap: wrap;
+        row-gap: 4px;
+    }
+
+    .segment-selected {
+        width: 100%;
+    }
+
+    .segment-body {
+        flex-wrap: wrap;
+    }
+
+    .properties-kind .segment-content {
+        flex-basis: 100%;
+    }
+
+    .zone-rail {
+        box-shadow: none;
+        flex: none;
+        order: 3;
+    }
+
+    .zone-panel {
+        box-shadow: none;
+        flex: none;
+        order: 4;
+    }
+
+    /* The print screen: preview above, options under it. */
+    .run {
+        flex-direction: column;
+        padding: 16px;
+    }
+
+    .run-panel {
+        flex: none;
+    }
+
+    .browse,
+    .settings {
+        padding: 16px;
+    }
+
+    .modal-scrim {
+        padding: 12px;
+    }
+}
+
+/* Fingers, not pointers: bigger targets, and inputs at 16px so iOS does not
+ * zoom the page every time one is tapped. */
+@media (pointer: coarse) {
+    .icon-button {
+        height: 36px;
+        width: 36px;
+    }
+
+    .input,
+    .select,
+    .input-multiline {
+        font-size: 16px;
+    }
+}
+
+/* Dragging an object with a finger must move the object, not scroll the page. */
+.canvas-input {
+    touch-action: none;
 }

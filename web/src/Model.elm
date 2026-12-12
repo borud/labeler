@@ -11,8 +11,15 @@ module Model exposing
     , Model
     , Notice
     , NoticeKind(..)
+    , NewLabel
     , Page(..)
     , Size
+    , StockDraft
+    , emptyStockDraft
+    , mapNewLabel
+    , mapStockDraft
+    , newLabelOf
+    , stockDraftOf
     , applyDrag
     , beginDrag
     , boundsOf
@@ -25,8 +32,6 @@ module Model exposing
     , editingText
     , editorOf
     , formsOf
-    , PrinterDraft
-    , draftOf
     , emptyForms
     , handleAt
     , handlePositions
@@ -76,7 +81,7 @@ type alias Model =
 
 
 type Page
-    = Browsing
+    = Browsing (Maybe NewLabel)
     | Editing Editor
     | Printing Run
     | Settings Forms
@@ -131,6 +136,49 @@ type alias Notice =
     }
 
 
+{-| The new label dialog.
+
+What a label is printed on has to be decided before anything can be drawn on
+it, so starting one is a choice of size rather than a blank page resized later.
+
+-}
+type alias NewLabel =
+    { name : String
+    , mediaId : String
+
+    -- A size being defined from inside the dialog. What the label needs is
+    -- often exactly the roll that has not been entered yet, and sending someone
+    -- to settings to add it would lose the label they were starting.
+    , custom : Maybe StockDraft
+    }
+
+
+{-| A label size being defined, held as typed.
+
+The name is optional: most stock is called after its dimensions, and making
+someone write "80x60mm" beside a width of 80 and a height of 60 is asking for
+the same thing twice.
+
+-}
+type alias StockDraft =
+    { name : String
+    , width : String
+    , height : String
+    , gap : String
+    , kind : Types.MediaKind
+    }
+
+
+emptyStockDraft : StockDraft
+emptyStockDraft =
+    { name = ""
+    , width = ""
+    , height = ""
+    , gap = "3"
+    , kind = Types.MediaGap
+    }
+
+
 {-| Half-typed input for the settings forms.
 
 Fields are kept as strings until the user submits. Parsing on every keystroke
@@ -138,77 +186,13 @@ would fight them as they clear a number to type a new one.
 
 -}
 type alias Forms =
-    { mediaName : String
-    , mediaWidth : String
-    , mediaHeight : String
-    , mediaGap : String
-    , mediaKind : Types.MediaKind
-    , printerName : String
-    , printerTransport : String
-    , printerDensity : String
-    , printerSpeed : String
-    , printerRotate180 : Bool
-    , printerMediaId : String
-
-    -- The printer being edited in the modal, if any. It is a draft rather than
-    -- the stored printer: nothing is written until the user says so, so
-    -- dismissing the modal genuinely cancels.
-    , editing : Maybe PrinterDraft
-    }
-
-
-{-| Half-edited printer settings.
-
-Numbers are held as strings for the same reason the add form holds them that
-way: parsing on every keystroke fights the user as they clear a field to type a
-new value.
-
--}
-type alias PrinterDraft =
-    { id : String
-    , name : String
-    , transport : String
-    , density : String
-    , speed : String
-    , rotate180 : Bool
-    , mediaId : String
-
-    -- Whether the stock this printer is loaded with is being defined here and
-    -- now. Sending someone to another screen to define a roll and back again to
-    -- select it is three navigations to answer one question.
-    , addingMedia : Bool
-    , saving : Bool
-    }
-
-
-draftOf : Printer -> PrinterDraft
-draftOf printer =
-    { id = printer.id
-    , name = printer.name
-    , transport = printer.transport
-    , density = String.fromInt printer.density
-    , speed = String.fromInt printer.speed
-    , rotate180 = printer.rotate180
-    , mediaId = printer.mediaId
-    , addingMedia = False
-    , saving = False
+    { stock : Maybe StockDraft
     }
 
 
 emptyForms : Forms
 emptyForms =
-    { mediaName = ""
-    , mediaWidth = ""
-    , mediaHeight = ""
-    , mediaGap = "3"
-    , mediaKind = Types.MediaGap
-    , printerName = ""
-    , printerTransport = "file:///dev/usb/lp0"
-    , printerDensity = "8"
-    , printerSpeed = "4"
-    , printerRotate180 = False
-    , printerMediaId = ""
-    , editing = Nothing
+    { stock = Nothing
     }
 
 
@@ -362,6 +346,54 @@ formsOf model =
             Nothing
 
 
+newLabelOf : Model -> Maybe NewLabel
+newLabelOf model =
+    case model.page of
+        Browsing dialog ->
+            dialog
+
+        _ ->
+            Nothing
+
+
+mapNewLabel : (NewLabel -> NewLabel) -> Model -> Model
+mapNewLabel f model =
+    case model.page of
+        Browsing dialog ->
+            { model | page = Browsing (Maybe.map f dialog) }
+
+        _ ->
+            model
+
+
+{-| The size being defined on whichever screen is showing.
+-}
+stockDraftOf : Model -> Maybe StockDraft
+stockDraftOf model =
+    case model.page of
+        Browsing dialog ->
+            dialog |> Maybe.andThen .custom
+
+        Settings forms ->
+            forms.stock
+
+        _ ->
+            Nothing
+
+
+mapStockDraft : (Maybe StockDraft -> Maybe StockDraft) -> Model -> Model
+mapStockDraft f model =
+    case model.page of
+        Browsing _ ->
+            mapNewLabel (\dialog -> { dialog | custom = f dialog.custom }) model
+
+        Settings forms ->
+            { model | page = Settings { forms | stock = f forms.stock } }
+
+        _ ->
+            model
+
+
 editorOf : Model -> Maybe Editor
 editorOf model =
     case model.page of
@@ -457,7 +489,7 @@ boundsOf sizes object =
             { x = object.x, y = object.y, w = size.w, h = size.h }
 
         Nothing ->
-            if Types.swapsAxes object.rotation then
+            if Types.quarterTurned object.rotation then
                 { x = object.x, y = object.y, w = object.h, h = object.w }
 
             else
@@ -999,7 +1031,7 @@ object's own space, so a quarter turn swaps them back on the way in.
 -}
 resizeBox : Object -> Bounds -> Object
 resizeBox origin target =
-    if Types.swapsAxes origin.rotation then
+    if Types.quarterTurned origin.rotation then
         { origin | x = target.x, y = target.y, w = target.h, h = target.w }
 
     else

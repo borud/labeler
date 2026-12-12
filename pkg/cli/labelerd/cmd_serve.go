@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os/signal"
 	"syscall"
@@ -47,8 +48,15 @@ func (c *serveCmd) Run(opt *Options) error {
 		return err
 	}
 
+	// Take the port before saying so. Listening inside the goroutine logged
+	// "listening" first and then failed to bind, which reads as a server that
+	// started and died rather than one that never got its port.
+	listener, err := net.Listen("tcp", c.Listen)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+
 	server := &http.Server{
-		Addr:              c.Listen,
 		Handler:           api.New(db, fonts, frontend, log).Routes(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -58,10 +66,11 @@ func (c *serveCmd) Run(opt *Options) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	log.Info("listening", "addr", listener.Addr().String(), "database", opt.Database, "fonts", fonts.Families())
+
 	errs := make(chan error, 1)
 	go func() {
-		log.Info("listening", "addr", c.Listen, "database", opt.Database, "fonts", fonts.Families())
-		errs <- server.ListenAndServe()
+		errs <- server.Serve(listener)
 	}()
 
 	select {

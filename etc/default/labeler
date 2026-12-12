@@ -1,0 +1,14 @@
+# Options for labelerd, read by labeler.service.
+#
+# After changing this file: sudo systemctl restart labeler
+
+# Address to listen on. Port 80 is allowed without root: the service is given
+# the one capability that permits binding it, and nothing else.
+LABELER_LISTEN=:80
+
+# The label database. /var/lib/labeler is created by systemd and owned by the
+# labeler user.
+LABELER_DATABASE=/var/lib/labeler/labels.db
+
+# Anything else to pass to labelerd, such as --log-level=debug.
+LABELER_OPTS=

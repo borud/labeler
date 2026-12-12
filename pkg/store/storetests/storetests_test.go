@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -342,9 +343,35 @@ func TestListIsEmptyNotNil(t *testing.T) {
 	}
 }
 
+func TestANewStoreHasTheDefaultSizes(t *testing.T) {
+	s := newStore(t)
+
+	media, err := s.ListMedia(context.Background())
+	if err != nil {
+		t.Fatalf("ListMedia: %v", err)
+	}
+
+	names := make([]string, 0, len(media))
+	for _, m := range media {
+		if err := m.Validate(); err != nil {
+			t.Errorf("default size %q is invalid: %v", m.ID, err)
+		}
+		names = append(names, m.Name)
+	}
+	want := []string{"100x150mm", "30x20mm", "50x40mm", "80x60mm"}
+	if !slices.Equal(names, want) {
+		t.Errorf("default sizes = %v, want %v", names, want)
+	}
+}
+
 func TestIterMediaStreamsEverything(t *testing.T) {
 	s := newStore(t)
 	ctx := context.Background()
+
+	defaults, err := s.ListMedia(ctx)
+	if err != nil {
+		t.Fatalf("ListMedia: %v", err)
+	}
 
 	const count = 5
 	for i := range count {
@@ -364,8 +391,8 @@ func TestIterMediaStreamsEverything(t *testing.T) {
 		}
 		seen++
 	}
-	if seen != count {
-		t.Errorf("iterated %d rows, want %d", seen, count)
+	if want := len(defaults) + count; seen != want {
+		t.Errorf("iterated %d rows, want %d", seen, want)
 	}
 }
 

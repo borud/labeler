@@ -14,6 +14,7 @@ import Expect
 import Model exposing (Drag, DragMode(..), Handle(..))
 import Test exposing (Test, describe, test)
 import Types exposing (Object, Props(..), Rotation(..))
+import Update
 
 
 {-| A rendered size with no ink information, which is what most of these tests
@@ -42,7 +43,7 @@ box id x y w h =
     , y = y
     , w = w
     , h = h
-    , rotation = Rotate0
+    , rotation = 0
     , locked = False
     , hidden = False
     , props = Rect { fill = False, thickness = 1, radius = 0 }
@@ -67,6 +68,46 @@ suite =
         , nudging
         , guides
         , fieldValues
+        , aligning
+        ]
+
+
+{-| Aligning to the label, by the box drawn around the selection.
+
+Text is the case that matters: its box starts above its capitals, so lining up
+the letters with the top edge pushed the top of the box, and anything drawn in
+it, off the label.
+
+-}
+aligning : Test
+aligning =
+    let
+        -- 100 x 50 box whose marks start 12 dots down and 3 in.
+        editor =
+            editorWith [ textObject "t" ]
+                |> (\e ->
+                        { e
+                            | selected = Just "t"
+                            , sizes = Dict.fromList [ ( "t", inkedSize 100 50 3 12 90 30 ) ]
+                        }
+                   )
+
+        placed edge =
+            Update.alignSelected edge editor
+                |> .label
+                |> .objects
+                |> List.head
+                |> Maybe.map (\o -> ( o.x, o.y ))
+    in
+    describe "aligning to the label"
+        [ test "top puts the box on the top edge" <|
+            \_ -> Expect.equal (Just ( 10, 0 )) (placed Update.AlignTop)
+        , test "bottom puts the box on the bottom edge" <|
+            \_ -> Expect.equal (Just ( 10, 320 - 50 )) (placed Update.AlignBottom)
+        , test "left puts the box on the left edge" <|
+            \_ -> Expect.equal (Just ( 0, 20 )) (placed Update.AlignStart)
+        , test "right puts the box on the right edge" <|
+            \_ -> Expect.equal (Just ( 400 - 100, 20 )) (placed Update.AlignEnd)
         ]
 
 
@@ -157,7 +198,7 @@ codeObject =
     , y = 20
     , w = 101
     , h = 53
-    , rotation = Rotate0
+    , rotation = 0
     , locked = False
     , hidden = False
     , props =
@@ -284,7 +325,7 @@ bounds =
                     turned =
                         box "a" 10 20 100 50
                 in
-                Model.boundsOf Dict.empty { turned | rotation = Rotate90 }
+                Model.boundsOf Dict.empty { turned | rotation = 90 }
                     |> Expect.equal { x = 10, y = 20, w = 50, h = 100 }
         , test "a half turn leaves the footprint alone" <|
             \_ ->
@@ -292,7 +333,7 @@ bounds =
                     turned =
                         box "a" 10 20 100 50
                 in
-                Model.boundsOf Dict.empty { turned | rotation = Rotate180 }
+                Model.boundsOf Dict.empty { turned | rotation = 180 }
                     |> Expect.equal { x = 10, y = 20, w = 100, h = 50 }
         , test "hit testing follows the rotated footprint" <|
             \_ ->
@@ -301,7 +342,7 @@ bounds =
                         box "a" 0 0 100 20
 
                     rotated =
-                        { turned | rotation = Rotate90 }
+                        { turned | rotation = 90 }
                 in
                 -- 100 x 20 turned a quarter is 20 x 100: tall, not wide.
                 Expect.equal
@@ -540,7 +581,7 @@ qrObject =
     , y = 20
     , w = 99
     , h = 99
-    , rotation = Rotate0
+    , rotation = 0
     , locked = False
     , hidden = False
     , props = Types.Qr { content = Types.PlainText "hello", ecc = "M", moduleDots = 3 }
@@ -833,7 +874,7 @@ textObject id =
     , y = 20
     , w = 100
     , h = 50
-    , rotation = Rotate0
+    , rotation = 0
     , locked = False
     , hidden = False
     , props =
@@ -1105,7 +1146,7 @@ textBox id content =
     , y = 0
     , w = 100
     , h = 40
-    , rotation = Rotate0
+    , rotation = 0
     , locked = False
     , hidden = False
     , props =

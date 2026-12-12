@@ -378,13 +378,19 @@ pointerSurface editor =
         -- The cursor is set from the same hit test the press will use, so it
         -- never promises an operation that a click would not perform.
         , style "cursor" (Model.cursorFor editor)
-        , on "mousedown" (pointerDecoder editor.scale PointerDown)
-        , on "mousemove" (movePointerDecoder editor.scale)
-        , on "mouseup" (D.succeed PointerUp)
+        -- Pointer events rather than mouse events, so a finger drags an
+        -- object on a phone the same way a mouse does on a desk. Mouse events
+        -- alone let a tap select and nothing else.
+        , on "pointerdown" (pointerDecoder editor.scale PointerDown)
+        , on "pointermove" (movePointerDecoder editor.scale)
+        , on "pointerup" (D.succeed PointerUp)
 
         -- A drag that ends outside the canvas must still end. Without this the
         -- object would keep following the pointer after the button came up.
-        , on "mouseleave" (D.succeed PointerLeave)
+        -- A touch the browser takes over, to scroll or zoom, is cancelled
+        -- rather than ended, and is the same thing here.
+        , on "pointerleave" (D.succeed PointerLeave)
+        , on "pointercancel" (D.succeed PointerLeave)
 
         -- Double click rather than single: a single click has to stay
         -- available for selecting and for starting a drag.
@@ -513,7 +519,7 @@ escapeToStop key =
         NoOp
 
 
-{-| Read a mouse position and convert it to label dots.
+{-| Read a pointer position and convert it to label dots.
 
 offsetX and offsetY are relative to this element's own padding box, and this
 element covers exactly the label, so the conversion is one division. That is

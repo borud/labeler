@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"image"
 	"log/slog"
+	"strings"
 	"sync"
 
 	libmodel "github.com/borud/xprinter/pkg/model"
@@ -49,7 +50,12 @@ type Device struct {
 	Recognised bool `json:"recognised"`
 }
 
-// Discover enumerates the printers attached to this machine.
+// Discover enumerates the label printers attached to this machine.
+//
+// The driver reports every USB printer, an office laser included. Only the ones
+// this application can print on are returned — see labelPrinter — so the
+// settings page and the print screen never offer a printer that would receive
+// TSPL it cannot read.
 //
 // It reads descriptors only and holds nothing open, so it is safe to call while
 // something else is printing. No printers is a normal state, not a failure.
@@ -61,9 +67,42 @@ func Discover(ctx context.Context) ([]Device, error) {
 
 	devices := make([]Device, 0, len(found))
 	for _, d := range found {
+		if !labelPrinter(d) {
+			continue
+		}
 		devices = append(devices, deviceFrom(d))
 	}
 	return devices, nil
+}
+
+// tsplVendors are USB vendors whose printers speak TSPL.
+var tsplVendors = map[uint16]string{
+	0x2d37: "Xprinter",
+	0x1203: "TSC",
+}
+
+// labelPrinter reports whether d is a printer this application can print on,
+// which is one that speaks TSPL.
+//
+// Any one of three things is enough: a model the driver has a profile for, a
+// vendor that makes TSPL printers, or TSPL among the languages the device
+// advertises. No single one would do. The XP-420B advertises "CEZD", which
+// does not mention TSPL; a printer found through /dev/usb/lp reports no vendor
+// ID; and a clone from another maker has no profile. A laser printer or a DYMO
+// has none of the three.
+func labelPrinter(d xprinter.Device) bool {
+	if d.Recognised {
+		return true
+	}
+	if _, ok := tsplVendors[d.VendorID]; ok {
+		return true
+	}
+	for _, command := range d.Commands {
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(command)), "TSPL") {
+			return true
+		}
+	}
+	return false
 }
 
 func deviceFrom(d xprinter.Device) Device {
@@ -264,9 +303,36 @@ func checkReady(ctx context.Context, p *xprinter.Printer, log *slog.Logger) erro
 		return nil
 	}
 	if !status.OK() {
-		return fmt.Errorf("printer is not ready: %s", status)
+		return fmt.Errorf("the printer is not ready: %s", notReadyReason(status))
 	}
 	return nil
+}
+
+// notReadyReason says what a person standing at the printer should do about a
+// status that refused a job. The raw codes follow in brackets, for anyone who
+// needs them.
+func notReadyReason(status xprinter.Status) string {
+	var reason string
+	switch status.MediaFault {
+	case xprinter.MediaFaultPaperEmpty:
+		reason = "it is out of labels, or cannot find them. If a roll was just changed, " +
+			"calibrate it by holding FEED while switching it on"
+	case xprinter.MediaFaultPaperJam:
+		reason = "the labels are jammed"
+	case xprinter.MediaFaultHeadOpen:
+		reason = "the lid is open"
+	case xprinter.MediaFaultRibbonEmpty, xprinter.MediaFaultRibbonJam:
+		reason = "there is a ribbon fault"
+	default:
+		reason = "it reports an error"
+	}
+	switch status.Fault {
+	case xprinter.FaultHeadOverheat, xprinter.FaultMotorOverheat:
+		reason = "it is overheating; let it cool down"
+	case xprinter.FaultCutterJam:
+		reason = "the cutter is jammed"
+	}
+	return fmt.Sprintf("%s (%s)", reason, status)
 }
 
 // fits reports whether artwork will land on the label.

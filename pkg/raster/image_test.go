@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"os"
 	"testing"
 
 	"github.com/borud/labeler/pkg/model"
@@ -254,4 +255,204 @@ func abs(n int) int {
 		return -n
 	}
 	return n
+}
+
+// TestDrawImageDecodesUploadFormats renders a black sample in every format the
+// editor accepts. The samples are files rather than encoded here, because
+// importing an encoder into this test would register its decoder too and hide a
+// renderer that cannot read the format.
+func TestDrawImageDecodesUploadFormats(t *testing.T) {
+	for _, name := range []string{"black.png", "black.jpg", "black.gif", "black.webp"} {
+		t.Run(name, func(t *testing.T) {
+			data, err := os.ReadFile("testdata/" + name)
+			if err != nil {
+				t.Fatalf("read sample: %v", err)
+			}
+
+			props := model.ImageProps{Data: data, Fit: model.FitStretch}
+			b, err := raster.DrawImage(props, 16, 16)
+			if err != nil {
+				t.Fatalf("DrawImage: %v", err)
+			}
+			if n, want := inkCount(b), 16*16; n != want {
+				t.Errorf("black %s produced %d ink dots, want %d", name, n, want)
+			}
+		})
+	}
+}
+
+// photoPNG returns a colour PNG with a transparent left half, large enough to
+// need shrinking.
+func photoPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			if x < w/2 {
+				continue // transparent
+			}
+			img.SetNRGBA(x, y, color.NRGBA{R: 200, G: 30, B: 30, A: 255})
+		}
+	}
+
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode photo: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestPrepareImageShrinksToTheLongestSide(t *testing.T) {
+	prepared, err := raster.PrepareImage(photoPNG(t, 3000, 1500))
+	if err != nil {
+		t.Fatalf("PrepareImage: %v", err)
+	}
+
+	img, err := png.Decode(bytes.NewReader(prepared))
+	if err != nil {
+		t.Fatalf("decode prepared: %v", err)
+	}
+	if got := img.Bounds().Size(); got.X != raster.MaxSourceSide || got.Y != raster.MaxSourceSide/2 {
+		t.Errorf("prepared size = %v, want %dx%d", got, raster.MaxSourceSide, raster.MaxSourceSide/2)
+	}
+	if _, ok := img.(*image.Gray); !ok {
+		t.Errorf("prepared image is %T, want greyscale", img)
+	}
+
+	// The transparent half must come out as paper, not as black.
+	if y := color.GrayModel.Convert(img.At(10, 10)).(color.Gray).Y; y < 250 {
+		t.Errorf("transparent area is grey level %d, want white", y)
+	}
+	if !raster.Prepared(prepared) {
+		t.Error("Prepared does not recognise its own output")
+	}
+}
+
+func TestPrepareImageKeepsASmallImagesSize(t *testing.T) {
+	data, err := os.ReadFile("testdata/black.jpg")
+	if err != nil {
+		t.Fatalf("read sample: %v", err)
+	}
+
+	prepared, err := raster.PrepareImage(data)
+	if err != nil {
+		t.Fatalf("PrepareImage: %v", err)
+	}
+
+	img, err := png.Decode(bytes.NewReader(prepared))
+	if err != nil {
+		t.Fatalf("decode prepared: %v", err)
+	}
+	if got := img.Bounds().Size(); got.X != 8 || got.Y != 8 {
+		t.Errorf("prepared size = %v, want 8x8", got)
+	}
+}
+
+func TestPreparedRejectsWhatStillNeedsWork(t *testing.T) {
+	jpeg, err := os.ReadFile("testdata/black.jpg")
+	if err != nil {
+		t.Fatalf("read sample: %v", err)
+	}
+	if raster.Prepared(jpeg) {
+		t.Error("a JPEG counts as prepared")
+	}
+	if raster.Prepared(photoPNG(t, 2000, 100)) {
+		t.Error("an oversized PNG counts as prepared")
+	}
+}
+
+var everyReduction = []model.DitherMode{
+	model.DitherThreshold, model.DitherFloydSteinberg, model.DitherAtkinson,
+	model.DitherStucki, model.DitherBayer4, model.DitherBayer8, model.DitherHalftone,
+}
+
+func coverage(t *testing.T, props model.ImageProps) float64 {
+	t.Helper()
+
+	b, err := raster.DrawImage(props, 96, 96)
+	if err != nil {
+		t.Fatalf("DrawImage(%s): %v", props.Dither, err)
+	}
+	return float64(inkCount(b)) / float64(96*96)
+}
+
+func TestEveryReductionKeepsMidGreyAtAboutHalf(t *testing.T) {
+	grey := solidPNG(t, 8, 8, 0x80)
+
+	for _, mode := range everyReduction {
+		if mode == model.DitherThreshold {
+			continue // a threshold has no half: it is all or nothing
+		}
+		t.Run(string(mode), func(t *testing.T) {
+			c := coverage(t, model.ImageProps{Data: grey, Fit: model.FitStretch, Dither: mode})
+			if c < 0.35 || c > 0.65 {
+				t.Errorf("mid grey came out at %.0f%% ink, want about half", c*100)
+			}
+		})
+	}
+}
+
+func TestEveryReductionInksDarkerGreyMore(t *testing.T) {
+	light := solidPNG(t, 8, 8, 0xC0)
+	dark := solidPNG(t, 8, 8, 0x40)
+
+	for _, mode := range everyReduction {
+		t.Run(string(mode), func(t *testing.T) {
+			l := coverage(t, model.ImageProps{Data: light, Fit: model.FitStretch, Dither: mode})
+			d := coverage(t, model.ImageProps{Data: dark, Fit: model.FitStretch, Dither: mode})
+			if d <= l {
+				t.Errorf("dark grey %.0f%% ink, light grey %.0f%%: darker must mean more ink", d*100, l*100)
+			}
+		})
+	}
+}
+
+func TestToneAdjustmentsMoveCoverage(t *testing.T) {
+	grey := solidPNG(t, 8, 8, 0x80)
+	base := model.ImageProps{Data: grey, Fit: model.FitStretch, Dither: model.DitherFloydSteinberg}
+	plain := coverage(t, base)
+
+	tests := []struct {
+		name    string
+		patch   func(*model.ImageProps)
+		lighter bool
+	}{
+		{"brightness up", func(p *model.ImageProps) { p.Brightness = 50 }, true},
+		{"brightness down", func(p *model.ImageProps) { p.Brightness = -50 }, false},
+		{"gamma up", func(p *model.ImageProps) { p.Gamma = 2 }, true},
+		{"gamma down", func(p *model.ImageProps) { p.Gamma = 0.5 }, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			props := base
+			tt.patch(&props)
+			c := coverage(t, props)
+			if tt.lighter && c >= plain {
+				t.Errorf("%.0f%% ink, want less than the unadjusted %.0f%%", c*100, plain*100)
+			}
+			if !tt.lighter && c <= plain {
+				t.Errorf("%.0f%% ink, want more than the unadjusted %.0f%%", c*100, plain*100)
+			}
+		})
+	}
+}
+
+func TestFullContrastTurnsGreyIntoAThreshold(t *testing.T) {
+	// Contrast at its maximum doubles the distance from mid grey, so a light
+	// grey becomes white and prints nothing, even when diffused.
+	props := model.ImageProps{
+		Data: solidPNG(t, 8, 8, 0xE0), Fit: model.FitStretch,
+		Dither: model.DitherFloydSteinberg, Contrast: 100,
+	}
+	if c := coverage(t, props); c != 0 {
+		t.Errorf("light grey at full contrast came out at %.0f%% ink, want none", c*100)
+	}
+}
+
+func TestAnUnknownReductionIsAnError(t *testing.T) {
+	props := model.ImageProps{Data: solidPNG(t, 8, 8, 0x80), Fit: model.FitStretch, Dither: "sepia"}
+	if _, err := raster.DrawImage(props, 16, 16); err == nil {
+		t.Error("an unknown dither mode rendered without complaint")
+	}
 }

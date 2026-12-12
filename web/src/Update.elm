@@ -1,4 +1,4 @@
-module Update exposing (Align(..), Msg(..), canvasViewportId, init, update, subscriptions)
+module Update exposing (Align(..), Msg(..), alignSelected, canvasViewportId, init, printerFor, sizeTileId, stockWidthId, update, subscriptions)
 
 {-| State transitions.
 -}
@@ -14,6 +14,7 @@ import File.Select as Select
 import Http
 import Json.Decode as D
 import Model exposing (DragMode(..), Editor, Model, NoticeKind(..), Page(..))
+import Process
 import Route
 import Task
 import Types exposing (Label, Media, Object, ObjectId, Printer, Props(..))
@@ -50,8 +51,12 @@ type Msg
     | RunRendered (Result Http.Error Api.Preview)
     | RunPrint
     | CloseEditor
-    | CreateLabel String
-    | LabelCreated (Result Http.Error Label)
+    | OpenNewLabel
+    | CloseNewLabel
+    | SetNewLabelName String
+    | SelectSize String
+    | ChooseSize String
+    | ConfirmNewLabel
     | DeleteLabel String
     | LabelDeleted (Result Http.Error ())
       -- editing
@@ -60,7 +65,7 @@ type Msg
     | AddObject Props
     | ChooseImage
     | GotImageFile File
-    | GotImageUrl String
+    | GotPreparedImage (Result Http.Error String)
     | DeleteSelected
     | RotateSelected
     | SelectObject (Maybe ObjectId)
@@ -70,6 +75,7 @@ type Msg
     | ZoomBy Int
     | ZoomFit
     | GotCanvasBox (Result Dom.Error Dom.Element)
+    | GotCanvasBoxOnOpen (Result Dom.Error Dom.Element)
     | RotateView
     | ToggleSnap
     | SetGrid String
@@ -99,28 +105,26 @@ type Msg
     | UpdateField String (Types.ParamDef -> Types.ParamDef)
     | DeleteObject ObjectId
       -- settings
-    | SetForm (Model.Forms -> Model.Forms)
-    | SubmitMedia
+    | OpenCustomSize
+    | CancelCustomSize
+    | SetStockDraft (Model.StockDraft -> Model.StockDraft)
+    | SubmitStock
     | MediaCreated (Result Http.Error Media)
     | RemoveMedia String
-    | SubmitPrinter
-    | PrinterCreated (Result Http.Error Printer)
-    | RemovePrinter String
-    | EditPrinter Printer
-    | CloseModal
-    | SetDraft (Model.PrinterDraft -> Model.PrinterDraft)
-    | SavePrinter
+    | SetPrinter Printer
     | PrinterSaved (Result Http.Error Printer)
+    | PrinterAdded (Result Http.Error Printer)
+    | RemovePrinter String
     | SettingsChanged (Result Http.Error ())
       -- printing
     | SelectDestination String
     | GotDevices (Result Http.Error (List Api.Device))
     | ScanPrinters
-    | UseDevice Api.Device
     | SetCopies String
     | Print
     | Printed (Result Http.Error ())
     | DismissNotice
+    | ExpireNotice Model.Notice
 
 
 init : () -> Url -> Nav.Key -> ( Model, Cmd Msg )
@@ -133,7 +137,7 @@ init _ url key =
             , printers = Loading
             , devices = NotAsked
             , fonts = Loading
-            , page = Browsing
+            , page = Browsing Nothing
             , notice = Nothing
             }
 
@@ -161,7 +165,7 @@ goTo : Route.Route -> Model -> ( Model, Cmd Msg )
 goTo route model =
     case route of
         Route.Browse ->
-            ( { model | page = Browsing }, Api.listLabels GotLabels )
+            ( { model | page = Browsing Nothing }, Api.listLabels GotLabels )
 
         Route.Settings ->
             ( { model | page = Settings Model.emptyForms, devices = Loading }
@@ -198,9 +202,56 @@ goTo route model =
                 _ ->
                     ( model, Api.getLabel id GotLabel )
 
+        -- A new label exists only in the editor until it is saved, so there is
+        -- nothing to load. Arriving here any other way — a reload, a bookmark —
+        -- finds no label, and the library is where to start one.
+        Route.NewLabel ->
+            case model.page of
+                Editing editor ->
+                    if editor.label.id == "" then
+                        ( model, Cmd.none )
 
+                    else
+                        ( model, Nav.replaceUrl model.key (Route.toPath Route.Browse) )
+
+                _ ->
+                    ( model, Nav.replaceUrl model.key (Route.toPath Route.Browse) )
+
+
+{-| State transitions, and the one thing every transition shares: a notice
+that has just appeared is scheduled to leave.
+-}
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
+    let
+        ( next, cmd ) =
+            transition msg model
+    in
+    case next.notice of
+        Just notice ->
+            if next.notice /= model.notice && notice.kind == Info then
+                ( next, Cmd.batch [ cmd, expire notice ] )
+
+            else
+                ( next, cmd )
+
+        Nothing ->
+            ( next, cmd )
+
+
+{-| How long a notice that needs no answer stays up.
+
+Long enough to read one line. A problem is not timed: it says something went
+wrong, and disappearing before it is read would make it not have been said.
+
+-}
+expire : Model.Notice -> Cmd Msg
+expire notice =
+    Process.sleep 4000 |> Task.perform (\_ -> ExpireNotice notice)
+
+
+transition : Msg -> Model -> ( Model, Cmd Msg )
+transition msg model =
     case msg of
         NoOp ->
             ( model, Cmd.none )
@@ -232,6 +283,7 @@ update msg model =
         GotLabel (Ok label) ->
             requestRender { model | page = Editing (Model.newEditor label), devices = Loading }
                 |> withCmd (Api.discoverPrinters GotDevices)
+                |> withCmd measureOnOpen
 
         OpenPrint id ->
             ( model, Nav.pushUrl model.key (Route.toPath (Route.Print id)) )
@@ -267,7 +319,7 @@ update msg model =
         RunPrint ->
             case Model.runOf model of
                 Just run ->
-                    case run.destination of
+                    case printerFor model run.label run.destination |> Maybe.map (\p -> Api.Configured p.id) of
                         Just destination ->
                             ( Model.mapRun (\r -> { r | printing = True }) model
                             , Api.printLabel run.label.id
@@ -278,7 +330,7 @@ update msg model =
                             )
 
                         Nothing ->
-                            ( problem model "Choose a printer first.", Cmd.none )
+                            ( problem model "No printer is set up. Name one in Settings.", Cmd.none )
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -289,15 +341,75 @@ update msg model =
         CloseEditor ->
             ( model, Nav.pushUrl model.key (Route.toPath Route.Browse) )
 
-        CreateLabel mediaId ->
-            ( model, Api.createLabel (blankLabel mediaId) LabelCreated )
+        OpenNewLabel ->
+            let
+                stock =
+                    Api.withDefault [] model.media
 
-        LabelCreated (Ok label) ->
-            requestRender { model | page = Editing (Model.newEditor label) }
-                |> withCmd (Nav.replaceUrl model.key (Route.toPath (Route.Editor label.id)))
+                mediaId =
+                    startingSize model stock
+            in
+            ( { model
+                | page =
+                    Browsing
+                        (Just
+                            { name = ""
+                            , mediaId = mediaId
 
-        LabelCreated (Err err) ->
-            ( problem model ("Could not create the label: " ++ Api.errorToString err), Cmd.none )
+                            -- With nothing to pick from, defining a size is
+                            -- the only thing the dialog can be for.
+                            , custom =
+                                if List.isEmpty stock then
+                                    Just Model.emptyStockDraft
+
+                                else
+                                    Nothing
+                            }
+                        )
+              }
+            , if List.isEmpty stock then
+                focus stockWidthId
+
+              else
+                focus (sizeTileId mediaId)
+            )
+
+        CloseNewLabel ->
+            ( { model | page = Browsing Nothing }, Cmd.none )
+
+        SetNewLabelName name ->
+            ( Model.mapNewLabel (\d -> { d | name = name }) model, Cmd.none )
+
+        SelectSize id ->
+            -- Picking a size is picking it over the one being defined.
+            ( Model.mapNewLabel (\d -> { d | mediaId = id, custom = Nothing }) model, Cmd.none )
+
+        ChooseSize id ->
+            update ConfirmNewLabel (Model.mapNewLabel (\d -> { d | mediaId = id }) model)
+
+        ConfirmNewLabel ->
+            -- The label is made here and opened unsaved. Nothing reaches the
+            -- database until it is saved: starting a label and walking away
+            -- should leave the library as it was, not with an empty Untitled
+            -- in it.
+            case ( Model.newLabelOf model, chosenMedia model ) of
+                ( Just dialog, Just media ) ->
+                    let
+                        label =
+                            blankLabel media |> withName (nameOr "Untitled" dialog.name)
+
+                        editor =
+                            Model.newEditor label
+                    in
+                    -- The same as opening a label: the print panel needs to
+                    -- know what is plugged in, and a new label is no different.
+                    requestRender { model | page = Editing { editor | dirty = True }, devices = Loading }
+                        |> withCmd (Nav.pushUrl model.key (Route.toPath Route.NewLabel))
+                        |> withCmd (Api.discoverPrinters GotDevices)
+                        |> withCmd measureOnOpen
+
+                _ ->
+                    ( model, Cmd.none )
 
         DeleteLabel id ->
             ( model, Api.deleteLabel id LabelDeleted )
@@ -312,7 +424,7 @@ update msg model =
             case Model.editorOf model of
                 Just editor ->
                     ( Model.mapEditor (\e -> { e | saving = True }) model
-                    , Api.saveLabel editor.label Saved
+                    , store editor
                     )
 
                 Nothing ->
@@ -322,14 +434,25 @@ update msg model =
             let
                 stored =
                     Model.mapEditor (\e -> { e | label = label, saving = False, dirty = False }) model
+
+                -- A label saved for the first time has an address now, and the
+                -- URL should be it. Replaced rather than pushed: /labels/new
+                -- is not somewhere to go back to.
+                addressed =
+                    if Model.editorOf model |> Maybe.map (\e -> e.label.id == "") |> Maybe.withDefault False then
+                        Nav.replaceUrl model.key (Route.toPath (Route.Editor label.id))
+
+                    else
+                        Cmd.none
             in
             if Model.editorOf model |> Maybe.map .printAfterSave |> Maybe.withDefault False then
                 -- The press was for printing, so finish what it asked for
                 -- rather than reporting a save nobody wanted on its own.
                 startPrint (Model.mapEditor (\e -> { e | printAfterSave = False }) stored)
+                    |> withCmd addressed
 
             else
-                ( info "Saved." stored, Cmd.none )
+                ( info "Saved." stored, addressed )
 
         Saved (Err err) ->
             ( Model.mapEditor (\e -> { e | saving = False }) model
@@ -340,15 +463,22 @@ update msg model =
         ChooseImage ->
             ( model, Select.file [ "image/png", "image/jpeg", "image/gif", "image/webp" ] GotImageFile )
 
+        -- The file goes to the server before it goes on the label, and comes
+        -- back no larger than the printer can use. Kept as chosen, a phone
+        -- photograph was sent in full and decoded in full on every render,
+        -- seconds each on a Raspberry Pi.
         GotImageFile file ->
-            ( model, File.toUrl file |> Task.perform GotImageUrl )
+            ( model, Api.prepareImage file GotPreparedImage )
 
-        GotImageUrl dataUrl ->
+        GotPreparedImage (Err err) ->
+            ( problem model ("Could not use that image: " ++ Api.errorToString err), Cmd.none )
+
+        GotPreparedImage (Ok data) ->
             touched
                 ( Model.mapEditor
                     (addObject
                         (Image
-                            { data = base64Of dataUrl
+                            { data = data
                             , fit = Types.FitContain
 
                             -- Floyd-Steinberg by default: a photograph
@@ -357,6 +487,10 @@ update msg model =
                             , dither = Types.DitherFloydSteinberg
                             , threshold = 128
                             , invert = False
+                            , brightness = 0
+                            , contrast = 0
+                            , gamma = 0
+                            , cell = 0
                             }
                         )
                     )
@@ -371,7 +505,7 @@ update msg model =
             touched ( Model.mapEditor deleteSelected model, Cmd.none )
 
         RotateSelected ->
-            touched ( Model.mapEditor (mapSelected (\o -> { o | rotation = Types.nextRotation o.rotation })) model, Cmd.none )
+            touched ( Model.mapEditor (mapSelected (\o -> { o | rotation = Types.normalDegrees (o.rotation + 90) })) model, Cmd.none )
 
         SelectObject id ->
             ( Model.mapEditor (\e -> { e | selected = id, editing = Nothing }) model, Cmd.none )
@@ -398,6 +532,24 @@ update msg model =
 
                 Nothing ->
                     ( model, Cmd.none )
+
+        -- Opening a label zooms out if it does not fit, and never in. On a
+        -- phone the default zoom puts most of a label off the screen; on a
+        -- desk it fits already and nothing changes.
+        GotCanvasBoxOnOpen (Ok box) ->
+            case Model.editorOf model of
+                Just editor ->
+                    if fitScale editor box < editor.scale then
+                        requestRender (Model.mapEditor (\e -> { e | scale = fitScale editor box }) model)
+
+                    else
+                        ( model, Cmd.none )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        GotCanvasBoxOnOpen (Err _) ->
+            ( model, Cmd.none )
 
         GotCanvasBox (Err _) ->
             -- The canvas is not on screen. Nothing to fit to, and nothing worth
@@ -531,35 +683,37 @@ update msg model =
                 Nothing ->
                     ( model, Cmd.none )
 
-        EditPrinter printer ->
-            ( Model.mapForms (\f -> { f | editing = Just (Model.draftOf printer) }) model, Cmd.none )
+        SetPrinter printer ->
+            -- Saved as soon as it changes: there is nothing here worth a save
+            -- button, and a setting that looks changed but is not is how a
+            -- roll gets printed at the wrong heat.
+            --
+            -- A printer found by the scan but never set up has no id yet. The
+            -- first change creates it, and until the reply comes back it stays
+            -- in the list with no id so its controls are held rather than
+            -- creating it twice.
+            ( { model | printers = Api.fromResult (Ok (upsertPrinter printer (Api.withDefault [] model.printers))) }
+            , if printer.id == "" then
+                Api.createPrinter printer PrinterAdded
 
-        CloseModal ->
-            ( Model.mapForms (\f -> { f | editing = Nothing }) model, Cmd.none )
+              else
+                Api.updatePrinter printer PrinterSaved
+            )
 
-        SetDraft f ->
-            ( Model.mapForms (\forms -> { forms | editing = Maybe.map f forms.editing }) model, Cmd.none )
+        PrinterAdded (Ok printer) ->
+            ( info ("Added " ++ printer.name ++ ".") model, Api.listPrinters GotPrinters )
 
-        SavePrinter ->
-            case Model.formsOf model |> Maybe.andThen .editing of
-                Just draft ->
-                    ( Model.mapForms (\f -> { f | editing = Maybe.map (\d -> { d | saving = True }) f.editing }) model
-                    , Api.updatePrinter (printerFromDraft draft) PrinterSaved
-                    )
-
-                Nothing ->
-                    ( model, Cmd.none )
-
-        PrinterSaved (Ok _) ->
-            ( Model.mapForms (\f -> { f | editing = Nothing }) model |> info "Printer saved."
+        PrinterAdded (Err err) ->
+            ( problem model ("Could not add the printer: " ++ Api.errorToString err)
             , Api.listPrinters GotPrinters
             )
 
+        PrinterSaved (Ok _) ->
+            ( model, Api.listPrinters GotPrinters )
+
         PrinterSaved (Err err) ->
-            ( problem
-                (Model.mapForms (\f -> { f | editing = Maybe.map (\d -> { d | saving = False }) f.editing }) model)
-                ("Could not save the printer: " ++ Api.errorToString err)
-            , Cmd.none
+            ( problem model ("Could not save the printer: " ++ Api.errorToString err)
+            , Api.listPrinters GotPrinters
             )
 
         SelectDestination key ->
@@ -570,11 +724,6 @@ update msg model =
 
         ScanPrinters ->
             ( { model | devices = Loading }, Api.discoverPrinters GotDevices )
-
-        UseDevice device ->
-            ( Model.mapForms (\f -> { f | printerName = Api.deviceName device, printerTransport = Api.deviceTarget device }) model
-            , Cmd.none
-            )
 
         SetCopies copies ->
             ( Model.mapEditor (\e -> { e | copies = copies }) model, Cmd.none )
@@ -641,75 +790,46 @@ update msg model =
                 , Cmd.none
                 )
 
-        SetForm f ->
-            ( Model.mapForms f model, Cmd.none )
+        OpenCustomSize ->
+            ( Model.mapStockDraft (always (Just Model.emptyStockDraft)) model, focus stockWidthId )
 
-        SubmitMedia ->
-            case model.page of
-                Settings forms ->
-                    case mediaFromForm forms of
-                        Ok media ->
-                            ( model, Api.createMedia media MediaCreated )
+        CancelCustomSize ->
+            ( Model.mapStockDraft (always Nothing) model
+            , Model.newLabelOf model
+                |> Maybe.map (\dialog -> focus (sizeTileId dialog.mediaId))
+                |> Maybe.withDefault Cmd.none
+            )
 
-                        Err message ->
-                            ( problem model message, Cmd.none )
+        SetStockDraft f ->
+            ( Model.mapStockDraft (Maybe.map f) model, Cmd.none )
 
-                _ ->
+        SubmitStock ->
+            case Model.stockDraftOf model |> Maybe.map mediaFromDraft of
+                Just (Ok media) ->
+                    ( model, Api.createMedia media MediaCreated )
+
+                Just (Err message) ->
+                    ( problem model message, Cmd.none )
+
+                Nothing ->
                     ( model, Cmd.none )
 
         MediaCreated (Ok media) ->
-            -- Stock defined from inside the printer modal is selected there
-            -- straight away. Having to find it in the dropdown afterwards would
-            -- make defining it a detour rather than a step.
-            ( Model.mapForms
-                (\f ->
-                    { f
-                        | mediaName = ""
-                        , mediaWidth = ""
-                        , mediaHeight = ""
-                        , editing =
-                            Maybe.map
-                                (\draft ->
-                                    if draft.addingMedia then
-                                        { draft | mediaId = media.id, addingMedia = False }
-
-                                    else
-                                        draft
-                                )
-                                f.editing
-                    }
-                )
-                model
-                |> info "Stock added."
-            , Api.listMedia GotMedia
+            -- A size defined in the middle of choosing one is the one chosen.
+            -- Having to find it in the list afterwards would make defining it
+            -- a detour rather than a step.
+            ( model
+                |> Model.mapNewLabel (\d -> { d | mediaId = media.id })
+                |> Model.mapStockDraft (always Nothing)
+                |> info ("Added " ++ media.name ++ ".")
+            , Cmd.batch [ Api.listMedia GotMedia, focus (sizeTileId media.id) ]
             )
 
         MediaCreated (Err err) ->
-            ( problem model ("Could not add the stock: " ++ Api.errorToString err), Cmd.none )
+            ( problem model ("Could not add the label size: " ++ Api.errorToString err), Cmd.none )
 
         RemoveMedia id ->
             ( model, Api.deleteMedia id SettingsChanged )
-
-        SubmitPrinter ->
-            case model.page of
-                Settings forms ->
-                    case printerFromForm forms of
-                        Ok printer ->
-                            ( model, Api.createPrinter printer PrinterCreated )
-
-                        Err message ->
-                            ( problem model message, Cmd.none )
-
-                _ ->
-                    ( model, Cmd.none )
-
-        PrinterCreated (Ok _) ->
-            ( Model.mapForms (\f -> { f | printerName = "" }) model |> info "Printer added."
-            , Api.listPrinters GotPrinters
-            )
-
-        PrinterCreated (Err err) ->
-            ( problem model ("Could not add the printer: " ++ Api.errorToString err), Cmd.none )
 
         RemovePrinter id ->
             ( model, Api.deletePrinter id SettingsChanged )
@@ -731,7 +851,7 @@ update msg model =
                         -- field's value lives on the label, typing one is
                         -- enough to make the label unsaved.
                         ( Model.mapEditor (\e -> { e | saving = True, printAfterSave = True }) model
-                        , Api.saveLabel editor.label Saved
+                        , store editor
                         )
 
                     else
@@ -751,6 +871,14 @@ update msg model =
 
         DismissNotice ->
             ( { model | notice = Nothing }, Cmd.none )
+
+        -- Only the notice the timer was started for. A newer one has its own.
+        ExpireNotice notice ->
+            if model.notice == Just notice then
+                ( { model | notice = Nothing }, Cmd.none )
+
+            else
+                ( model, Cmd.none )
 
 
 
@@ -794,28 +922,50 @@ destinationFromKey key =
 
 
 {-| Where to print.
-
-Nothing chosen falls back to the only thing available, which is the common
-installation. Past one candidate the user has to say, because guessing wrong
-wastes a label.
-
 -}
 chosenDestination : Model -> Editor -> Maybe Api.Destination
 chosenDestination model editor =
-    case editor.destination of
-        Just destination ->
-            Just destination
+    printerFor model editor.label editor.destination
+        |> Maybe.map (\p -> Api.Configured p.id)
 
-        Nothing ->
-            case ( model.printers, model.devices ) of
-                ( Success [ only ], _ ) ->
-                    Just (Api.Configured only.id)
 
-                ( Success [], Success [ only ] ) ->
-                    Just (Api.Discovered only.id)
+{-| The printer a label goes to: the one picked, or the one it would be.
 
-                _ ->
-                    Nothing
+Printers are named and set up once, in settings, so that making a label is not
+also an exercise in choosing where it goes. With nothing picked, a label goes to
+the printer loaded with the size it is drawn for, preferring one that is
+attached now; failing that, to any attached printer; failing that, to the first
+one set up. Choosing is only there for when that is wrong.
+
+-}
+printerFor : Model -> Label -> Maybe Api.Destination -> Maybe Printer
+printerFor model label picked =
+    let
+        printers =
+            Api.withDefault [] model.printers
+
+        attached p =
+            List.any (\d -> d.target == p.transport) (Api.withDefault [] model.devices)
+
+        rank p =
+            ( if p.mediaId == label.mediaId then
+                0
+
+              else
+                1
+            , if attached p then
+                0
+
+              else
+                1
+            )
+    in
+    case picked of
+        Just (Api.Configured id) ->
+            printers |> List.filter (\p -> p.id == id) |> List.head
+
+        _ ->
+            printers |> List.sortBy rank |> List.head
 
 
 {-| Move the dragged layer to sit just above the one it was dropped on.
@@ -1206,24 +1356,6 @@ mapParam name f editor =
     { editor | label = { label | params = params } }
 
 
-{-| The payload of a data URL.
-
-The browser hands back `data:image/png;base64,iVBOR…` and the server's field is
-a byte slice, which JSON carries as bare base64. Sending the whole URL fails to
-decode at the fourth character — "data" is not base64 — and takes the entire
-render down with it, so the image never appears and nothing says why.
-
--}
-base64Of : String -> String
-base64Of dataUrl =
-    case String.split "," dataUrl of
-        _ :: rest ->
-            String.join "," rest
-
-        [] ->
-            dataUrl
-
-
 {-| An identifier no object in the label is using.
 
 Counting the objects is not enough: deleting the first of two and adding a third
@@ -1275,10 +1407,10 @@ duplicate object editor =
 
 {-| Put the selected object against an edge or centre line of the label.
 
-Against its marks, not its box. A barcode aligned by its box sits a quiet zone
-away from the edge it was aligned to, and next to a QR code aligned the same way
-it sits a different distance away, because the two quiet zones are not the same
-width.
+By its bounding box, the outline drawn around it when it is selected. Aligning
+by its marks instead put the box past the edge — a line of text has leading
+above its capitals — and whatever of the object sat in that part of the box was
+cut off by the edge of the label.
 
 -}
 alignSelected : Align -> Editor -> Editor
@@ -1290,7 +1422,7 @@ alignSelected edge editor =
         place object =
             let
                 b =
-                    Model.inkBoundsOf editor.sizes object
+                    Model.boundsOf editor.sizes object
             in
             case edge of
                 AlignStart ->
@@ -1353,6 +1485,16 @@ fitScale editor box =
     clampScale (min (fits box.element.width across) (fits box.element.height down))
 
 
+{-| Measure the canvas once the editor has been drawn. The element does not
+exist until the view that follows this update has rendered, hence the wait.
+-}
+measureOnOpen : Cmd Msg
+measureOnOpen =
+    Process.sleep 50
+        |> Task.andThen (\_ -> Dom.getElement canvasViewportId)
+        |> Task.attempt GotCanvasBoxOnOpen
+
+
 {-| The scrolling area the canvas sits in. Fit measures this element.
 -}
 canvasViewportId : String
@@ -1372,6 +1514,29 @@ them mid-word.
 -}
 subscriptions : Model -> Sub Msg
 subscriptions model =
+    case model.page of
+        Browsing (Just dialog) ->
+            Browser.Events.onKeyDown
+                (D.field "key" D.string
+                    |> D.andThen
+                        (\key ->
+                            if key /= "Escape" then
+                                D.fail "not escape"
+
+                            else if dialog.custom == Nothing then
+                                D.succeed CloseNewLabel
+
+                            else
+                                D.succeed CancelCustomSize
+                        )
+                )
+
+        _ ->
+            editorSubscriptions model
+
+
+editorSubscriptions : Model -> Sub Msg
+editorSubscriptions model =
     case Model.editorOf model of
         Just editor ->
             if editor.editing == Nothing then
@@ -1428,24 +1593,27 @@ keyDecoder =
             )
 
 
-{-| A draft back into a printer.
+{-| Put a printer into the list in place of the one it replaces.
 
-A number left unparseable keeps the printer's current value rather than becoming
-zero: a heat of 0 prints nothing at all, and losing a digit while typing should
-not be able to do that silently.
+Matched on transport rather than id, because a printer being created for the
+first time has no id to match on.
 
 -}
-printerFromDraft : Model.PrinterDraft -> Printer
-printerFromDraft draft =
-    { id = draft.id
-    , name = String.trim draft.name
-    , transport = String.trim draft.transport
-    , dpi = 203
-    , density = clamp 0 15 (Maybe.withDefault 8 (String.toInt draft.density))
-    , speed = clamp 1 12 (Maybe.withDefault 4 (String.toInt draft.speed))
-    , rotate180 = draft.rotate180
-    , mediaId = draft.mediaId
-    }
+upsertPrinter : Printer -> List Printer -> List Printer
+upsertPrinter printer printers =
+    if List.any (\p -> p.transport == printer.transport) printers then
+        List.map
+            (\p ->
+                if p.transport == printer.transport then
+                    printer
+
+                else
+                    p
+            )
+            printers
+
+    else
+        printers ++ [ printer ]
 
 
 mapObjects : (List Object -> List Object) -> Label -> Label
@@ -1463,15 +1631,15 @@ withTemplate isTemplate label =
     { label | isTemplate = isTemplate }
 
 
-{-| Read a media definition out of the settings form.
+{-| Read a media definition out of a size being defined.
 
 Validation happens here rather than in the view so that the message the user
 sees names the field, instead of the server rejecting the whole request with a
 constraint they cannot see.
 
 -}
-mediaFromForm : Model.Forms -> Result String Media
-mediaFromForm forms =
+mediaFromDraft : Model.StockDraft -> Result String Media
+mediaFromDraft draft =
     let
         number name raw =
             case String.toFloat (String.trim raw) of
@@ -1481,55 +1649,119 @@ mediaFromForm forms =
                 Nothing ->
                     Err (name ++ " must be a number, in millimetres")
     in
-    if String.trim forms.mediaName == "" then
-        Err "The stock needs a name"
-
-    else
-        Result.map3
-            (\width height gap ->
-                { id = ""
-                , name = String.trim forms.mediaName
-                , widthMm = width
-                , heightMm = height
-                , gapMm = gap
-                , offsetMm = 0
-                , kind = forms.mediaKind
-                }
-            )
-            (number "Width" forms.mediaWidth)
-            (number "Height" forms.mediaHeight)
-            (number "Gap" forms.mediaGap)
-
-
-printerFromForm : Model.Forms -> Result String Printer
-printerFromForm forms =
-    if String.trim forms.printerName == "" then
-        Err "The printer needs a name"
-
-    else if not (String.contains "://" forms.printerTransport) then
-        Err "The transport must be a URL, such as file:///dev/usb/lp0 or tcp://printer.local:9100"
-
-    else
-        Ok
+    Result.map3
+        (\width height gap ->
             { id = ""
-            , name = String.trim forms.printerName
-            , transport = String.trim forms.printerTransport
-            , dpi = 203
-            , density = Maybe.withDefault 8 (String.toInt forms.printerDensity)
-            , speed = Maybe.withDefault 4 (String.toInt forms.printerSpeed)
-            , rotate180 = forms.printerRotate180
-            , mediaId = forms.printerMediaId
+            , name = nameOr (Types.sizeName width height) draft.name
+            , widthMm = width
+            , heightMm = height
+            , gapMm = gap
+            , offsetMm = 0
+            , kind = draft.kind
             }
+        )
+        (number "Width" draft.width)
+        (number "Height" draft.height)
+        (number "Gap" draft.gap)
 
 
-blankLabel : String -> Label
-blankLabel mediaId =
+nameOr : String -> String -> String
+nameOr fallback name =
+    if String.trim name == "" then
+        fallback
+
+    else
+        String.trim name
+
+
+{-| The size a new label starts on.
+
+The stock loaded in the printer, when the printers agree on one, because
+someone making a label is usually making it for the roll that is in the
+machine. Two printers loaded with different rolls have no single answer, so
+the smallest size is offered rather than one of them being guessed at.
+
+-}
+startingSize : Model -> List Media -> String
+startingSize model stock =
+    let
+        loaded =
+            Api.withDefault [] model.printers
+                |> List.map .mediaId
+                |> List.filter (\id -> List.any (\m -> m.id == id) stock)
+    in
+    case loaded of
+        first :: rest ->
+            if List.all ((==) first) rest then
+                first
+
+            else
+                smallest stock
+
+        [] ->
+            smallest stock
+
+
+smallest : List Media -> String
+smallest stock =
+    Types.bySize stock |> List.head |> Maybe.map .id |> Maybe.withDefault ""
+
+
+sizeTileId : String -> String
+sizeTileId mediaId =
+    "size-" ++ mediaId
+
+
+stockWidthId : String
+stockWidthId =
+    "stock-width"
+
+
+focus : String -> Cmd Msg
+focus id =
+    Task.attempt (\_ -> NoOp) (Dom.focus id)
+
+
+{-| Write the editor's label: created the first time, updated after that.
+-}
+store : Editor -> Cmd Msg
+store editor =
+    if editor.label.id == "" then
+        Api.createLabel editor.label Saved
+
+    else
+        Api.saveLabel editor.label Saved
+
+
+{-| The stock chosen in the new label dialog.
+-}
+chosenMedia : Model -> Maybe Media
+chosenMedia model =
+    case Model.newLabelOf model of
+        Just dialog ->
+            Api.withDefault [] model.media
+                |> List.filter (\m -> m.id == dialog.mediaId)
+                |> List.head
+
+        Nothing ->
+            Nothing
+
+
+{-| An empty label on this stock.
+
+Sized here rather than by the server, because it is not sent to the server until
+it is saved, and the editor needs its size before then. The conversion is the
+one the server uses, so the two agree to the dot.
+
+-}
+blankLabel : Media -> Label
+blankLabel media =
     { id = ""
     , name = "Untitled"
-    , mediaId = mediaId
+    , mediaId = media.id
     , dpi = 203
-    , widthDots = 0
-    , heightDots = 0
+    , widthDots = Types.mmToDots media.widthMm 203
+    , heightDots = Types.mmToDots media.heightMm 203
     , objects = []
     , isTemplate = False
     , params = []
@@ -1558,7 +1790,7 @@ defaultObject props label =
     , y = 16
     , w = w
     , h = h
-    , rotation = Types.Rotate0
+    , rotation = 0
     , locked = False
     , hidden = False
     , props = props

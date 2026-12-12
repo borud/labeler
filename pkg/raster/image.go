@@ -7,17 +7,36 @@ import (
 	"image/color"
 	stddraw "image/draw"
 
+	// The formats an image object can be uploaded in. image.Decode only knows
+	// the ones whose packages are linked in, and the editor offers all four.
+
+	// GIF uploads.
+	_ "image/gif"
+	// JPEG uploads.
+	_ "image/jpeg"
+
+	"image/png"
+
 	xdraw "golang.org/x/image/draw"
+	// WebP uploads.
+	_ "golang.org/x/image/webp"
 
 	"github.com/borud/labeler/pkg/model"
 )
 
+// MaxSourceSide is the longest side, in pixels, an image is kept at once it has
+// been added to a label.
+//
+// The print head is 864 dots across and most labels are well under half that,
+// so nothing larger can show on paper. A phone photograph is 4032 pixels on its
+// long side; decoding and resampling that on every edit took 2.6 seconds a
+// render on a Raspberry Pi 4 and sent megabytes to the server each time. 1200
+// leaves room to scale an image up to the full head width and a little over.
+const MaxSourceSide = 1200
+
 // DefaultImageThreshold is the grey level at which a pixel becomes a dot when
 // no threshold is given.
 const DefaultImageThreshold = 0x80
-
-// ditherPalette is the two-colour palette the diffusion dither targets.
-var ditherPalette = color.Palette{color.Black, color.White}
 
 // DrawImage scales a source image into a box and reduces it to dots.
 //
@@ -39,7 +58,7 @@ func DrawImage(props model.ImageProps, boxW, boxH int) (*Bitmap, error) {
 
 	scaled := scaleToBox(src, boxW, boxH, props.Fit)
 
-	b, err := reduce(scaled, props.Dither, props.Threshold)
+	b, err := reduce(adjustTone(scaled, props), props)
 	if err != nil {
 		return nil, err
 	}
@@ -48,6 +67,52 @@ func DrawImage(props model.ImageProps, boxW, boxH int) (*Bitmap, error) {
 		b.Invert(0, 0, b.Width, b.Height)
 	}
 	return b, nil
+}
+
+// PrepareImage turns an uploaded image into what a label keeps: greyscale, on
+// white where it was transparent, no larger than MaxSourceSide on its longest
+// side, and PNG encoded.
+//
+// Greyscale because the printer has no colour and a grey PNG is a third the
+// size of a colour one; white because a transparent area should print as
+// paper, not as whatever colour the transparent pixels happen to carry.
+func PrepareImage(data []byte) ([]byte, error) {
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("decode image: %w", err)
+	}
+
+	w, h := src.Bounds().Dx(), src.Bounds().Dy()
+	if w <= 0 || h <= 0 {
+		return nil, fmt.Errorf("image has no pixels")
+	}
+
+	scale := min(1, float64(MaxSourceSide)/float64(max(w, h)))
+	dw, dh := max(1, int(float64(w)*scale+0.5)), max(1, int(float64(h)*scale+0.5))
+
+	flat := image.NewRGBA(image.Rect(0, 0, dw, dh))
+	stddraw.Draw(flat, flat.Bounds(), image.NewUniform(color.White), image.Point{}, stddraw.Src)
+	xdraw.CatmullRom.Scale(flat, flat.Bounds(), src, src.Bounds(), xdraw.Over, nil)
+
+	gray := image.NewGray(flat.Bounds())
+	stddraw.Draw(gray, gray.Bounds(), flat, image.Point{}, stddraw.Src)
+
+	var out bytes.Buffer
+	if err := png.Encode(&out, gray); err != nil {
+		return nil, fmt.Errorf("encode image: %w", err)
+	}
+	return out.Bytes(), nil
+}
+
+// Prepared reports whether data is already what PrepareImage produces, as far
+// as can be told without decoding it: a PNG within MaxSourceSide. It reads the
+// header only, so checking every image on every save costs next to nothing.
+func Prepared(data []byte) bool {
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return false
+	}
+	return format == "png" && max(cfg.Width, cfg.Height) <= MaxSourceSide
 }
 
 // scaleToBox resamples the source into a box-sized RGBA image according to the
@@ -91,44 +156,4 @@ func fitRect(src image.Rectangle, boxW, boxH int, fit model.ImageFit) image.Rect
 	x := (boxW - w) / 2
 	y := (boxH - h) / 2
 	return image.Rect(x, y, x+w, y+h)
-}
-
-// reduce turns a continuous-tone image into dots.
-func reduce(src image.Image, mode model.DitherMode, threshold uint8) (*Bitmap, error) {
-	if mode == model.DitherFloydSteinberg {
-		return diffuse(src)
-	}
-
-	if threshold == 0 {
-		threshold = DefaultImageThreshold
-	}
-
-	bounds := src.Bounds()
-	gray := image.NewGray(bounds)
-	stddraw.Draw(gray, bounds, src, bounds.Min, stddraw.Src)
-	return FromGray(gray, threshold)
-}
-
-// diffuse applies Floyd-Steinberg error diffusion, which is what photographs
-// need: a hard threshold turns a face into two flat blobs.
-func diffuse(src image.Image) (*Bitmap, error) {
-	bounds := src.Bounds()
-
-	paletted := image.NewPaletted(bounds, ditherPalette)
-	stddraw.FloydSteinberg.Draw(paletted, bounds, src, bounds.Min)
-
-	b, err := New(bounds.Dx(), bounds.Dy())
-	if err != nil {
-		return nil, err
-	}
-
-	for y := range b.Height {
-		for x := range b.Width {
-			// Index 0 is black in ditherPalette, and black is ink.
-			if paletted.ColorIndexAt(bounds.Min.X+x, bounds.Min.Y+y) == 0 {
-				b.Set(x, y, true)
-			}
-		}
-	}
-	return b, nil
 }

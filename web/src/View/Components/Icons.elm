@@ -13,8 +13,10 @@ module View.Components.Icons exposing
     , eye
     , eyeOff
     , image
+    , invert
     , line
     , lower
+    , plus
     , print
     , qr
     , raise
@@ -22,6 +24,9 @@ module View.Components.Icons exposing
     , rotateView
     , save
     , text
+    , textCentre
+    , textLeft
+    , textRight
     )
 
 {-| Toolbar icons, drawn inline.
@@ -65,6 +70,63 @@ text =
         [ Svg.path [ A.d "M6 16 11 5l5 11" ] []
         , Svg.path [ A.d "M7.6 12.5h6.8" ] []
         , Svg.path [ A.d "M4 20h16" ] []
+        ]
+
+
+{-| Lines of a paragraph, ragged on one side or both: text alignment, as every
+word processor draws it.
+-}
+textLeft : Svg msg
+textLeft =
+    paragraph [ ( 5, 19 ), ( 5, 14 ), ( 5, 19 ), ( 5, 12 ) ]
+
+
+textCentre : Svg msg
+textCentre =
+    paragraph [ ( 5, 19 ), ( 7.5, 16.5 ), ( 5, 19 ), ( 8.5, 15.5 ) ]
+
+
+textRight : Svg msg
+textRight =
+    paragraph [ ( 5, 19 ), ( 10, 19 ), ( 5, 19 ), ( 12, 19 ) ]
+
+
+paragraph : List ( Float, Float ) -> Svg msg
+paragraph spans =
+    icon
+        (List.indexedMap
+            (\i ( x1, x2 ) ->
+                Svg.path
+                    [ A.d
+                        ("M"
+                            ++ String.fromFloat x1
+                            ++ " "
+                            ++ String.fromInt (6 + i * 4)
+                            ++ "H"
+                            ++ String.fromFloat x2
+                        )
+                    ]
+                    []
+            )
+            spans
+        )
+
+
+{-| Half a disc filled: light for dark, as a display setting draws it.
+-}
+invert : Svg msg
+invert =
+    icon
+        [ Svg.circle [ A.cx "12", A.cy "12", A.r "7.5" ] []
+        , Svg.path [ A.d "M12 4.5a7.5 7.5 0 0 1 0 15z", A.fill "currentColor" ] []
+        ]
+
+
+plus : Svg msg
+plus =
+    icon
+        [ Svg.path [ A.d "M12 5v14" ] []
+        , Svg.path [ A.d "M5 12h14" ] []
         ]
 
 

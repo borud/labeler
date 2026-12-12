@@ -386,3 +386,53 @@ func renderOne(t *testing.T, o model.Object) raster.Size {
 	}
 	return result.Sizes[o.ID]
 }
+
+func TestRenderRotatesByAnyAngle(t *testing.T) {
+	object := rectObject("r", 0, 0, 40, 20)
+	object.Rotation = 30
+
+	result := mustRender(t, testLabel(object))
+
+	// The footprint is the bounding box of the turned rectangle:
+	// 40·cos30 + 20·sin30 by 40·sin30 + 20·cos30.
+	if got := result.Sizes["r"]; got.W != 45 || got.H != 38 {
+		t.Errorf("rotated footprint = %dx%d, want 45x38", got.W, got.H)
+	}
+
+	// Turning moves dots but must not gain or lose area to speak of.
+	if n := inkCount(result.Bitmap); n < 40*20*95/100 || n > 40*20*105/100 {
+		t.Errorf("rotated fill has %d dots, want about %d", n, 40*20)
+	}
+
+	// The corners of the bounding box are outside the turned rectangle.
+	if result.Bitmap.Get(0, 0) {
+		t.Error("the corner of the bounding box was inked")
+	}
+}
+
+func TestRotatedInvertedTextLeavesItsCornersAlone(t *testing.T) {
+	// Inverted text replaces what is under it, but only under the turned
+	// rectangle it covers, not the whole bounding box around it.
+	background := rectObject("bg", 0, 0, 200, 120)
+
+	inverted := model.Object{
+		ID:   "txt",
+		Kind: model.KindText,
+		X:    20, Y: 10, W: 100, H: 40,
+		Rotation: 45,
+		Text: &model.TextProps{
+			Content: "Hi",
+			Font:    raster.FamilySans,
+			SizePt:  14,
+			Invert:  true,
+		},
+	}
+
+	result := mustRender(t, testLabel(background, inverted))
+
+	// The top-left corner of the text's bounding box is outside the turned
+	// rectangle, so the background there must survive.
+	if !result.Bitmap.Get(21, 11) {
+		t.Error("rotated inverted text erased the corner of its bounding box")
+	}
+}

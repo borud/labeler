@@ -63,6 +63,12 @@ func (s *Server) createLabel(w http.ResponseWriter, r *http.Request) {
 		l.HeightDots = media.HeightDots(l.DPI)
 	}
 
+	l, err := prepareLabelImages(l)
+	if err != nil {
+		writeError(w, s.log, http.StatusBadRequest, err)
+		return
+	}
+
 	created, err := s.store.CreateLabel(r.Context(), l)
 	if err != nil {
 		writeError(w, s.log, http.StatusBadRequest, err)
@@ -94,6 +100,12 @@ func (s *Server) updateLabel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l.ID = id
+
+	l, err := prepareLabelImages(l)
+	if err != nil {
+		writeError(w, s.log, http.StatusBadRequest, err)
+		return
+	}
 
 	updated, err := s.store.UpdateLabel(r.Context(), l)
 	if err != nil {

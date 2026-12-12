@@ -1,0 +1,39 @@
+name: "labeler"
+arch: "${DEB_ARCH}"
+platform: "linux"
+version: "${PACKAGE_VERSION}"
+section: "misc"
+priority: "optional"
+maintainer: "${MAINTAINER}"
+description: |
+  Label designer and print server for thermal label printers.
+  An Elm web interface served from one Go binary, which renders labels to the
+  exact 1-bit raster sent to a TSPL printer. Runs as a systemd service on
+  port 80, with its database in /var/lib/labeler.
+vendor: "borud"
+homepage: "https://github.com/borud/labeler"
+
+contents:
+  # Staged here by the Makefile: nfpm does not expand variables in paths, so
+  # the binary for the architecture being packaged is copied to one name.
+  - src: dist/stage/labelerd
+    dst: /usr/bin/labelerd
+    file_info:
+      mode: 0755
+
+  - src: systemd/labeler.service
+    dst: /lib/systemd/system/labeler.service
+
+  # Where it listens and where the database lives. A config file, so changes
+  # made on the machine survive an upgrade.
+  - src: etc/default/labeler
+    dst: /etc/default/labeler
+    type: config|noreplace
+
+depends:
+  - adduser
+
+scripts:
+  postinstall: deb/scripts/postinstall.sh
+  preremove: deb/scripts/preremove.sh
+  postremove: deb/scripts/postremove.sh

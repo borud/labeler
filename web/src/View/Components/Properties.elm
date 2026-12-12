@@ -7,8 +7,12 @@ panel that grows and shrinks with the selection. Selecting a different object
 would otherwise move the canvas and every control on the page, which turns
 comparing two objects into a game of chasing the fields around.
 
-Fields are laid out in labelled groups that scroll sideways when there are more
-than fit. The height never changes.
+It has two rows. The first is the same for every object: what it is, where it
+is, and what can be done to it. The second is that kind of object's own
+settings, given the whole width, so a text object's dozen controls sit where
+they can be seen instead of scrolling sideways behind the alignment buttons.
+The height never changes; either row scrolls sideways only if the window is too
+narrow for it.
 
 -}
 
@@ -45,19 +49,28 @@ import View.Components.Icons as Icons
 
 view : Model -> Editor -> Html Msg
 view model editor =
+    let
+        current =
+            Model.selectedObject editor
+    in
     div [ class "properties" ]
-        (case Model.selectedObject editor of
-            Nothing ->
-                [ div [ class "properties-empty" ]
-                    [ text "Select an object on the label to edit it." ]
-                ]
+        [ div [ class "properties-row" ]
+            [ selected current
+            , geometry editor current
+            , actions (current /= Nothing)
+            , resolution editor current
+            ]
+        , div [ class "properties-row properties-kind" ]
+            (case current of
+                Nothing ->
+                    [ div [ class "properties-empty" ]
+                        [ text "Select an object on the label to edit it." ]
+                    ]
 
-            Just object ->
-                selected object
-                    :: geometry editor object
-                    :: propsFields model editor object
-                    ++ [ tail editor object ]
-        )
+                Just object ->
+                    propsFields model editor object
+            )
+        ]
 
 
 {-| What is being edited.
@@ -66,21 +79,39 @@ The bar always says this, even when the fields beside it look identical between
 two kinds, because the fields alone do not distinguish a barcode's value from a
 text object's content.
 
+The first row is a toolbar that is always there, whether or not anything is
+selected. With nothing selected its controls are off rather than gone, so they
+are where the hand expects them the moment something is.
+
 -}
-selected : Object -> Html Msg
-selected object =
-    segment "Selected"
-        [ div [ class "selected-identity" ]
-            [ span [ class "badge" ] [ text (Types.kindOf object.props) ]
-            , input
-                [ class "input input-name"
-                , value object.name
-                , Attr.placeholder object.id
-                , Attr.attribute "aria-label" "Object name"
-                , onInput (\v -> UpdateSelected (\o -> { o | name = v }))
-                ]
-                []
-            ]
+selected : Maybe Object -> Html Msg
+selected current =
+    div [ class "segment segment-selected" ]
+        [ div [ class "segment-title" ] [ text "Selected" ]
+        , div [ class "selected-identity" ]
+            (case current of
+                Just object ->
+                    [ span [ class "badge" ] [ text (Types.kindOf object.props) ]
+                    , input
+                        [ class "input input-name"
+                        , value object.name
+                        , Attr.placeholder object.id
+                        , Attr.attribute "aria-label" "Object name"
+                        , onInput (\v -> UpdateSelected (\o -> { o | name = v }))
+                        ]
+                        []
+                    ]
+
+                Nothing ->
+                    [ input
+                        [ class "input input-name"
+                        , Attr.disabled True
+                        , Attr.placeholder "Nothing selected"
+                        , Attr.attribute "aria-label" "Object name"
+                        ]
+                        []
+                    ]
+            )
         ]
 
 
@@ -88,7 +119,7 @@ selected object =
 -- GEOMETRY
 
 
-{-| Position and size, in millimetres.
+{-| Position, size and rotation, in millimetres and degrees.
 
 Millimetres are what the label is specified in and what the ruler on the desk
 reads, so they are what the fields show. The document underneath stays in dots:
@@ -98,21 +129,29 @@ did not land where it started. The exact dot figures are in the readout at the
 end of the bar.
 
 -}
-geometry : Editor -> Object -> Html Msg
-geometry editor object =
-    let
-        dpi =
-            editor.label.dpi
-
-        bounds =
-            Model.boundsOf editor.sizes object
-    in
+geometry : Editor -> Maybe Object -> Html Msg
+geometry editor current =
     segment "Position & size · mm"
-        (micro "X" [ mmInput dpi object.x (\n o -> { o | x = n }) ]
-            :: micro "Y" [ mmInput dpi object.y (\n o -> { o | y = n }) ]
-            :: boxFields dpi bounds object
-            ++ [ micro "°" [ rotationSelect object ] ]
+        (case current of
+            Just object ->
+                let
+                    dpi =
+                        editor.label.dpi
+                in
+                micro "X" [ mmInput dpi object.x (\n o -> { o | x = n }) ]
+                    :: micro "Y" [ mmInput dpi object.y (\n o -> { o | y = n }) ]
+                    :: boxFields dpi (Model.boundsOf editor.sizes object) object
+                    ++ [ micro "Rotation" (rotation (Just object)) ]
+
+            Nothing ->
+                List.map (\name -> micro name [ blankNumber ]) [ "X", "Y", "W", "H" ]
+                    ++ [ micro "Rotation" (rotation Nothing) ]
         )
+
+
+blankNumber : Html Msg
+blankNumber =
+    input [ class "input input-number", Attr.disabled True, value "" ] []
 
 
 {-| The box, which is not always the same thing as the size.
@@ -151,80 +190,77 @@ boxFields dpi bounds object =
             ]
 
 
-{-| Rotation is a choice, not a number.
+{-| Any angle, in whole degrees, and a quarter turn with one press.
 
-The renderer places glyphs and bars on the dot grid at right angles only. An
-angle box would accept 37 and then quietly print 0, so the control offers the
-four angles that exist.
+The label is sent as a bitmap, so the printer never has to turn anything itself
+and any angle prints exactly as drawn. Right angles are still by far the most
+common — a label read along its length — so they keep a button of their own
+rather than having to be typed.
 
 -}
-rotationSelect : Object -> Html Msg
-rotationSelect object =
-    select
-        [ class "select select-narrow"
-        , Attr.attribute "aria-label" "Rotation"
+rotation : Maybe Object -> List (Html Msg)
+rotation current =
+    [ input
+        [ class "input input-number input-degrees numeric"
+        , type_ "number"
+        , step "1"
+        , Attr.disabled (current == Nothing)
+        , Attr.attribute "aria-label" "Rotation in degrees"
+        , value (current |> Maybe.map (.rotation >> String.fromInt) |> Maybe.withDefault "")
         , onInput
             (\v ->
-                UpdateSelected
-                    (\o -> { o | rotation = Types.rotationFromInt (Maybe.withDefault 0 (String.toInt v)) })
+                case String.toInt v of
+                    Just degrees ->
+                        UpdateSelected (\o -> { o | rotation = Types.normalDegrees degrees })
+
+                    Nothing ->
+                        NoOp
             )
         ]
-        (List.map
-            (\r ->
-                option
-                    [ value (String.fromInt (Types.rotationToInt r))
-                    , Attr.selected (r == object.rotation)
-                    ]
-                    [ text (String.fromInt (Types.rotationToInt r)) ]
-            )
-            [ Types.Rotate0, Types.Rotate90, Types.Rotate180, Types.Rotate270 ]
-        )
+        []
+    , span [ class "unit" ] [ text "°" ]
+    , iconButtonWhen (current /= Nothing) Icons.rotate "Turn 90° clockwise" RotateSelected
+    ]
 
 
 
 -- ACTIONS AND READOUT
 
 
-{-| The end of the bar, pinned.
-
-A text object carries more controls than fit across a laptop, so the bar
-scrolls. Deleting and aligning are among the most used things on it and must not
-be the first things to scroll out of reach, so they and the readout stay against
-the right edge while the fields slide underneath.
-
--}
-tail : Editor -> Object -> Html Msg
-tail editor object =
-    div [ class "properties-tail" ]
-        [ actions
-        , resolution editor object
-        ]
-
-
 {-| Align against the label, copy, and remove.
 
 These act on the selection, so they belong beside the selection's fields rather
-than in the bar at the top, which is about the document.
+than in the bar at the top, which is about the document. They sit right after
+position and rotation, in the same place whatever is selected, and are off when
+nothing is.
 
 -}
-actions : Html Msg
-actions =
-    div [ class "segment segment-untitled segment-actions" ]
-        [ div [ class "segment-title" ] [ text "" ]
-        , div [ class "segment-body" ]
-            [ div [ class "action-row" ]
-                [ iconButton Icons.alignStart "Align left" (AlignSelected AlignStart)
-                , iconButton Icons.alignCentre "Centre across" (AlignSelected AlignCentre)
-                , iconButton Icons.alignEnd "Align right" (AlignSelected AlignEnd)
-                , iconButton Icons.alignTop "Align top" (AlignSelected AlignTop)
-                , iconButton Icons.alignMiddle "Centre down" (AlignSelected AlignMiddle)
-                , iconButton Icons.alignBottom "Align bottom" (AlignSelected AlignBottom)
-                , span [ class "action-gap" ] []
-                , iconButton Icons.raise "Bring forward" RaiseSelected
-                , iconButton Icons.lower "Send back" LowerSelected
-                , iconButton Icons.duplicate "Duplicate" DuplicateSelected
-                , dangerIconButton Icons.delete "Delete" DeleteSelected
+actions : Bool -> Html Msg
+actions enabled =
+    let
+        button_ =
+            iconButtonWhen enabled
+    in
+    segment "Align & arrange"
+        [ div [ class "action-row" ]
+            [ button_ Icons.alignStart "Align left" (AlignSelected AlignStart)
+            , button_ Icons.alignCentre "Centre across" (AlignSelected AlignCentre)
+            , button_ Icons.alignEnd "Align right" (AlignSelected AlignEnd)
+            , button_ Icons.alignTop "Align top" (AlignSelected AlignTop)
+            , button_ Icons.alignMiddle "Centre down" (AlignSelected AlignMiddle)
+            , button_ Icons.alignBottom "Align bottom" (AlignSelected AlignBottom)
+            , span [ class "action-gap" ] []
+            , button_ Icons.raise "Bring forward" RaiseSelected
+            , button_ Icons.lower "Send back" LowerSelected
+            , button_ Icons.duplicate "Duplicate" DuplicateSelected
+            , button
+                [ class "icon-button icon-button-danger"
+                , onClick DeleteSelected
+                , Attr.disabled (not enabled)
+                , title "Delete"
+                , Attr.attribute "aria-label" "Delete"
                 ]
+                [ Icons.delete ]
             ]
         ]
 
@@ -235,33 +271,40 @@ Everything else in the bar is rounded millimetres. This is the number the
 printer works in, and it is the one to read when something is a dot off.
 
 -}
-resolution : Editor -> Object -> Html Msg
-resolution editor object =
-    let
-        bounds =
-            Model.boundsOf editor.sizes object
-    in
+resolution : Editor -> Maybe Object -> Html Msg
+resolution editor current =
     segment "Print resolution"
         [ div [ class "readout" ]
-            [ div [ class "readout-main numeric" ]
-                [ text (String.fromInt bounds.w ++ " × " ++ String.fromInt bounds.h ++ " dots") ]
-            , div [ class "readout-sub numeric" ]
-                [ text ("origin " ++ String.fromInt bounds.x ++ ", " ++ String.fromInt bounds.y) ]
-            ]
+            (case current of
+                Just object ->
+                    let
+                        bounds =
+                            Model.boundsOf editor.sizes object
+                    in
+                    [ div [ class "readout-main numeric" ]
+                        [ text (String.fromInt bounds.w ++ " × " ++ String.fromInt bounds.h ++ " dots") ]
+                    , div [ class "readout-sub numeric" ]
+                        [ text ("origin " ++ String.fromInt bounds.x ++ ", " ++ String.fromInt bounds.y) ]
+                    ]
+
+                Nothing ->
+                    [ div [ class "readout-main numeric unset-readout" ] [ text "—" ]
+                    , div [ class "readout-sub" ] [ text "" ]
+                    ]
+            )
         ]
 
 
-iconButton : Svg Msg -> String -> Msg -> Html Msg
-iconButton glyph name msg =
-    button [ class "icon-button", onClick msg, title name, Attr.attribute "aria-label" name ] [ glyph ]
-
-
-dangerIconButton : Svg Msg -> String -> Msg -> Html Msg
-dangerIconButton glyph name msg =
+iconButtonWhen : Bool -> Svg Msg -> String -> Msg -> Html Msg
+iconButtonWhen enabled glyph name msg =
     button
-        [ class "icon-button icon-button-danger", onClick msg, title name, Attr.attribute "aria-label" name ]
+        [ class "icon-button"
+        , onClick msg
+        , Attr.disabled (not enabled)
+        , title name
+        , Attr.attribute "aria-label" name
+        ]
         [ glyph ]
-
 
 
 -- PER-KIND FIELDS
@@ -292,61 +335,110 @@ propsFields model editor object =
             qrFields editor object data
 
 
+{-| A text object's settings, the way a word processor's toolbar has them.
+
+The things changed most — the words, the face, the size — are fields; the rest
+are toggles and icons, because a checkbox with a word beside it for bold is the
+width of three buttons that everyone already recognises.
+
+-}
 textFields : Model -> Editor -> Object -> TextData -> List (Html Msg)
 textFields model editor object data =
     let
         set f =
             UpdateSelected (mapText f)
     in
-    [ group "Content"
-        [ slotField "Text"
-            [ textarea
-                [ class "input input-multiline"
-                , value data.content
-                , onInput (\v -> set (\d -> { d | content = v }))
-                ]
-                []
+    [ slotGroup "Text"
+        [ textarea
+            [ class "input input-multiline text-content"
+            , value data.content
+            , Attr.attribute "aria-label" "Text"
+            , onInput (\v -> set (\d -> { d | content = v }))
             ]
+            []
         ]
     , group "Type"
-        [ field "Font"
-            [ select [ class "select", onInput (\v -> set (\d -> { d | font = v })) ]
-                (Api.withDefault [ "sans" ] model.fonts
-                    |> List.map (\family -> option [ value family, Attr.selected (family == data.font) ] [ text family ])
-                )
+        [ select
+            [ class "select"
+            , title "Font"
+            , Attr.attribute "aria-label" "Font"
+            , onInput (\v -> set (\d -> { d | font = v }))
             ]
-        , field "Size"
+            (Api.withDefault [ "sans" ] model.fonts
+                |> List.map (\family -> option [ value family, Attr.selected (family == data.font) ] [ text family ])
+            )
+        , div [ class "micro-control" ]
             [ pointSize data.sizePt (\n -> set (\d -> { d | sizePt = n }))
             , span [ class "unit" ] [ text "pt" ]
-            , shrinkNotice editor object data
             ]
-        , field "Style"
-            [ checkbox "Bold" data.bold (\v -> set (\d -> { d | bold = v }))
-            , checkbox "Italic" data.italic (\v -> set (\d -> { d | italic = v }))
-            , checkbox "Invert" data.invert (\v -> set (\d -> { d | invert = v }))
+        , div [ class "action-row" ]
+            [ toggle (span [ class "glyph glyph-bold" ] [ text "B" ]) "Bold" data.bold (\v -> set (\d -> { d | bold = v }))
+            , toggle (span [ class "glyph glyph-italic" ] [ text "I" ]) "Italic" data.italic (\v -> set (\d -> { d | italic = v }))
+            , toggle Icons.invert "Invert: light text on a dark ground" data.invert (\v -> set (\d -> { d | invert = v }))
+            ]
+        , shrinkNotice editor object data
+        ]
+    , group "Alignment"
+        [ div [ class "action-row" ]
+            [ choice Icons.textLeft "Align left" (data.align == Types.AlignLeft) (set (\d -> { d | align = Types.AlignLeft }))
+            , choice Icons.textCentre "Centre" (data.align == Types.AlignCenter) (set (\d -> { d | align = Types.AlignCenter }))
+            , choice Icons.textRight "Align right" (data.align == Types.AlignRight) (set (\d -> { d | align = Types.AlignRight }))
+            , span [ class "action-gap" ] []
+            , choice Icons.alignTop "Top" (data.valign == Types.VAlignTop) (set (\d -> { d | valign = Types.VAlignTop }))
+            , choice Icons.alignMiddle "Middle" (data.valign == Types.VAlignMiddle) (set (\d -> { d | valign = Types.VAlignMiddle }))
+            , choice Icons.alignBottom "Bottom" (data.valign == Types.VAlignBottom) (set (\d -> { d | valign = Types.VAlignBottom }))
             ]
         ]
-    , group "Layout"
-        [ field "Align"
-            [ select [ class "select", onInput (\v -> set (\d -> { d | align = alignFrom v })) ]
-                (List.map (alignOption data.align) [ Types.AlignLeft, Types.AlignCenter, Types.AlignRight ])
-            , select [ class "select", onInput (\v -> set (\d -> { d | valign = valignFrom v })) ]
-                (List.map (valignOption data.valign) [ Types.VAlignTop, Types.VAlignMiddle, Types.VAlignBottom ])
+    , group "Fitting"
+        [ checkbox "Reflow" data.wrap (\v -> set (\d -> { d | wrap = v }))
+        , checkbox "Shrink" data.fit (\v -> set (\d -> { d | fit = v }))
+        , select
+            [ class "select"
+            , onInput (\v -> set (\d -> { d | smoothing = smoothingFrom v }))
+            , title "Edges. A thermal printer has no grey, so this trades smoother curves against crisper stems."
+            , Attr.attribute "aria-label" "Edges"
             ]
-        , field "Fitting"
-            [ checkbox "Reflow" data.wrap (\v -> set (\d -> { d | wrap = v }))
-            , checkbox "Shrink" data.fit (\v -> set (\d -> { d | fit = v }))
-            ]
-        , field "Edges"
-            [ select
-                [ class "select"
-                , onInput (\v -> set (\d -> { d | smoothing = smoothingFrom v }))
-                , title "A thermal printer has no grey, so this trades smoother curves against crisper stems."
-                ]
-                (List.map (smoothingOption data.smoothing) Types.allSmoothings)
-            ]
+            (List.map (smoothingOption data.smoothing) Types.allSmoothings)
         ]
     ]
+
+
+{-| A button that is on or off, like bold.
+-}
+toggle : Html Msg -> String -> Bool -> (Bool -> Msg) -> Html Msg
+toggle glyph name on toMsg =
+    button
+        [ classList [ ( "icon-button", True ), ( "is-active", on ) ]
+        , onClick (toMsg (not on))
+        , title name
+        , Attr.attribute "aria-label" name
+        , Attr.attribute "aria-pressed" (boolString on)
+        ]
+        [ glyph ]
+
+
+{-| One of a set of buttons of which exactly one is on, like left, centre and
+right.
+-}
+choice : Svg Msg -> String -> Bool -> Msg -> Html Msg
+choice glyph name on msg =
+    button
+        [ classList [ ( "icon-button", True ), ( "is-active", on ) ]
+        , onClick msg
+        , title name
+        , Attr.attribute "aria-label" name
+        , Attr.attribute "aria-pressed" (boolString on)
+        ]
+        [ glyph ]
+
+
+boolString : Bool -> String
+boolString b =
+    if b then
+        "true"
+
+    else
+        "false"
 
 
 {-| What shrink-to-fit actually did.
@@ -516,6 +608,13 @@ imageFields data =
     let
         set f =
             UpdateSelected (mapImage f)
+
+        -- The cut point matters wherever a dot is decided by comparing against
+        -- one level: a threshold, and every error diffusion method. Ordered
+        -- dithering and the halftone bring their own.
+        usesThreshold =
+            List.member data.dither
+                [ Types.DitherThreshold, Types.DitherFloydSteinberg, Types.DitherAtkinson, Types.DitherStucki ]
     in
     [ group "Image"
         [ field "Fit"
@@ -526,21 +625,95 @@ imageFields data =
             [ select
                 [ class "select"
                 , title "A thermal printer has no grey. Dithering trades it for texture, which suits photographs and spoils line art."
-                , onInput (\v -> set (\d -> { d | dither = ditherFrom v }))
+                , onInput (\v -> set (\d -> { d | dither = Types.ditherFromString v }))
                 ]
-                (List.map (ditherOption data.dither)
-                    [ Types.DitherFloydSteinberg, Types.DitherThreshold ]
-                )
+                (List.map (ditherOption data.dither) Types.allDitherModes)
             ]
-        , if data.dither == Types.DitherThreshold then
-            field "Threshold"
+        , if usesThreshold then
+            field "Cut"
                 [ intInput data.threshold (\n -> set (\d -> { d | threshold = clamp 1 254 n })) ]
+
+          else
+            text ""
+        , if data.dither == Types.DitherHalftone then
+            field "Dot pitch"
+                [ intInput (cellOf data) (\n -> set (\d -> { d | cell = clamp 2 32 n }))
+                , span [ class "unit" ] [ text "dots" ]
+                ]
 
           else
             text ""
         , field "Ink" [ checkbox "Invert" data.invert (\v -> set (\d -> { d | invert = v })) ]
         ]
+    , group "Tone"
+        [ field "Brightness" (slider data.brightness (\n -> set (\d -> { d | brightness = n })))
+        , field "Contrast" (slider data.contrast (\n -> set (\d -> { d | contrast = n })))
+        , field "Gamma"
+            [ input
+                [ class "input input-number numeric"
+                , type_ "number"
+                , step "0.1"
+                , Attr.min "0.2"
+                , Attr.max "5"
+                , title "Above 1 lightens the mid-tones. Thermal dots spread as they print, so a photo usually wants 1.5 to 2."
+                , value (String.fromFloat (gammaOf data))
+                , onInput
+                    (\v ->
+                        case String.toFloat v of
+                            Just g ->
+                                set (\d -> { d | gamma = clamp 0.2 5 g })
+
+                            Nothing ->
+                                NoOp
+                    )
+                ]
+                []
+            ]
+        , button
+            [ class "link-button"
+            , Attr.disabled (data.brightness == 0 && data.contrast == 0 && gammaOf data == 1)
+            , onClick (set (\d -> { d | brightness = 0, contrast = 0, gamma = 0 }))
+            ]
+            [ text "Reset" ]
+        ]
     ]
+
+
+{-| A -100 to 100 adjustment, with its value beside it: a slider alone says
+which way, not how far.
+-}
+slider : Int -> (Int -> Msg) -> List (Html Msg)
+slider current toMsg =
+    [ input
+        [ class "slider"
+        , type_ "range"
+        , Attr.min "-100"
+        , Attr.max "100"
+        , step "5"
+        , value (String.fromInt current)
+        , onInput (\v -> toMsg (Maybe.withDefault current (String.toInt v)))
+        ]
+        []
+    , span [ class "slider-value numeric" ] [ text (String.fromInt current) ]
+    ]
+
+
+gammaOf : ImageData -> Float
+gammaOf data =
+    if data.gamma <= 0 then
+        1
+
+    else
+        data.gamma
+
+
+cellOf : ImageData -> Int
+cellOf data =
+    if data.cell <= 0 then
+        6
+
+    else
+        data.cell
 
 
 fitOption : ImageFit -> ImageFit -> Html Msg
@@ -549,13 +722,13 @@ fitOption current fit =
         [ text
             (case fit of
                 Types.FitContain ->
-                    "Fit inside, keep proportions"
+                    "Fit inside"
 
                 Types.FitCover ->
-                    "Fill the box, crop the rest"
+                    "Fill and crop"
 
                 Types.FitStretch ->
-                    "Stretch to the box"
+                    "Stretch"
             )
         ]
 
@@ -579,22 +752,27 @@ ditherOption current mode =
         [ text
             (case mode of
                 Types.DitherFloydSteinberg ->
-                    "Dither"
+                    "Floyd–Steinberg"
+
+                Types.DitherAtkinson ->
+                    "Atkinson"
+
+                Types.DitherStucki ->
+                    "Stucki"
+
+                Types.DitherBayer4 ->
+                    "Ordered 4×4"
+
+                Types.DitherBayer8 ->
+                    "Ordered 8×8"
+
+                Types.DitherHalftone ->
+                    "Halftone"
 
                 Types.DitherThreshold ->
                     "Threshold"
             )
         ]
-
-
-ditherFrom : String -> DitherMode
-ditherFrom name =
-    case name of
-        "threshold" ->
-            Types.DitherThreshold
-
-        _ ->
-            Types.DitherFloydSteinberg
 
 
 barcodeFields : Model -> Editor -> Object -> BarcodeData -> List (Html Msg)
@@ -908,6 +1086,24 @@ field =
     micro
 
 
+{-| A segment holding a value that can carry {{slots}}, marked in its title
+the same way `slotField` marks a field.
+-}
+slotGroup : String -> List (Html Msg) -> Html Msg
+slotGroup name controls =
+    div [ class "segment segment-content" ]
+        [ div [ class "segment-title" ]
+            [ text name
+            , span
+                [ class "slot-mark"
+                , title "Write {{name}} anywhere in this field and it becomes a field filled in at print time."
+                ]
+                [ text "{{}}" ]
+            ]
+        , div [ class "segment-body" ] controls
+        ]
+
+
 {-| A field whose value can carry {{slots}}.
 
 Every one of these is marked the same way, because which of them accept a
@@ -1035,20 +1231,6 @@ smoothingFrom s =
         |> Maybe.withDefault Types.NormalSmoothing
 
 
-alignOption : Types.Align -> Types.Align -> Html Msg
-alignOption current align =
-    option
-        [ value (Types.alignToString align), Attr.selected (align == current) ]
-        [ text (Types.alignToString align) ]
-
-
-valignOption : Types.VAlign -> Types.VAlign -> Html Msg
-valignOption current valign =
-    option
-        [ value (valignString valign), Attr.selected (valign == current) ]
-        [ text (valignString valign) ]
-
-
 symbologyOption : Types.Symbology -> Types.Symbology -> Html Msg
 symbologyOption current symbology =
     option
@@ -1059,45 +1241,6 @@ symbologyOption current symbology =
 eccOption : String -> ( String, String ) -> Html Msg
 eccOption current ( key, description ) =
     option [ value key, Attr.selected (key == current) ] [ text description ]
-
-
-alignFrom : String -> Types.Align
-alignFrom s =
-    case s of
-        "center" ->
-            Types.AlignCenter
-
-        "right" ->
-            Types.AlignRight
-
-        _ ->
-            Types.AlignLeft
-
-
-valignString : Types.VAlign -> String
-valignString valign =
-    case valign of
-        Types.VAlignTop ->
-            "top"
-
-        Types.VAlignMiddle ->
-            "middle"
-
-        Types.VAlignBottom ->
-            "bottom"
-
-
-valignFrom : String -> Types.VAlign
-valignFrom s =
-    case s of
-        "middle" ->
-            Types.VAlignMiddle
-
-        "bottom" ->
-            Types.VAlignBottom
-
-        _ ->
-            Types.VAlignTop
 
 
 directionFrom : String -> Types.LineDirection

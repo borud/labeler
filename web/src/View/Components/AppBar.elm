@@ -20,7 +20,10 @@ import Update exposing (Msg)
 view : Model -> List (Html Msg) -> Html Msg
 view model trailing =
     div [ class "appbar" ]
-        (brand :: nav model :: trailing)
+        -- The break does nothing on a wide screen. On a narrow one it puts
+        -- whatever the screen adds — the label's name, save — on a row of
+        -- its own under the navigation, instead of pushing it off the edge.
+        (brand :: nav model :: div [ class "appbar-break" ] [] :: trailing)
 
 
 brand : Html Msg
@@ -89,7 +92,7 @@ item model route name =
 isCurrent : Model -> Route -> Bool
 isCurrent model route =
     case ( model.page, route ) of
-        ( Model.Browsing, Browse ) ->
+        ( Model.Browsing _, Browse ) ->
             True
 
         ( Model.Editing _, Editor _ ) ->

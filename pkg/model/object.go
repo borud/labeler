@@ -170,14 +170,34 @@ type EllipseProps struct {
 }
 
 // DitherMode selects how continuous tone is reduced to the printer's one bit
-// per dot. Photographs need diffusion; logos and line art look better with a
-// hard threshold.
+// per dot. Photographs need diffusion or a halftone; logos and line art look
+// better with a hard threshold.
 type DitherMode string
 
 // Dither modes.
 const (
-	DitherThreshold      DitherMode = "threshold"
+	// DitherThreshold is a hard cut at Threshold: line art and logos.
+	DitherThreshold DitherMode = "threshold"
+
+	// Error diffusion: each dot's rounding error is pushed onto the dots not
+	// yet decided. They differ in how far and how much of it is spread.
 	DitherFloydSteinberg DitherMode = "floyd-steinberg"
+	// DitherAtkinson spreads only three quarters of the error, which keeps
+	// highlights clean and suits a thermal head, whose dots bleed darker.
+	DitherAtkinson DitherMode = "atkinson"
+	// DitherStucki spreads the error over twelve neighbours: smoother tone and
+	// fewer worm patterns than Floyd-Steinberg.
+	DitherStucki DitherMode = "stucki"
+
+	// Ordered dithering against a Bayer matrix: a regular crosshatch that keeps
+	// flat areas even.
+	DitherBayer4 DitherMode = "bayer4"
+	DitherBayer8 DitherMode = "bayer8"
+
+	// DitherHalftone is round dots on a 45 degree screen, Cell dots apart, the
+	// way print does it. Clustered dots survive a head that bleeds far better
+	// than scattered single ones.
+	DitherHalftone DitherMode = "halftone"
 )
 
 // ImageFit selects how a source image is scaled into its bounding box.
@@ -200,6 +220,19 @@ type ImageProps struct {
 	Dither    DitherMode `json:"dither"`
 	Threshold uint8      `json:"threshold"`
 	Invert    bool       `json:"invert,omitempty"`
+
+	// Tone, applied before reduction. Zero leaves the image as it is, so a
+	// label saved before these existed renders exactly as it did.
+	//
+	// Brightness and Contrast run from -100 to 100. Gamma above 1 lightens the
+	// mid-tones, which is usually what a dithered photo needs: thermal dots
+	// spread as they print, and paper comes out darker than the screen.
+	Brightness int     `json:"brightness,omitempty"`
+	Contrast   int     `json:"contrast,omitempty"`
+	Gamma      float64 `json:"gamma,omitempty"`
+
+	// Cell is the halftone screen's pitch in dots. Zero means DefaultCell.
+	Cell int `json:"cell,omitempty"`
 }
 
 // Symbology is a 1D or 2D barcode type.
@@ -511,8 +544,8 @@ func escapeWiFi(s string) string {
 var wifiEscaper = strings.NewReplacer(`\`, `\\`, `;`, `\;`, `,`, `\,`, `:`, `\:`, `"`, `\"`)
 
 // Validate checks that the object is internally consistent: the geometry is
-// sane, the rotation is one the printer can render, and exactly one payload is
-// present and matches Kind.
+// sane, the rotation is within a turn, and exactly one payload is present and
+// matches Kind.
 func (o Object) Validate() error {
 	if o.ID == "" {
 		return fmt.Errorf("object has no id")

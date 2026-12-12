@@ -20,8 +20,8 @@ view model =
     div [ class "app" ]
         [ viewNotice model
         , case model.page of
-            Browsing ->
-                Browse.view model
+            Browsing dialog ->
+                Browse.view model dialog
 
             Editing editor ->
                 EditorPage.view model editor

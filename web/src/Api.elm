@@ -13,6 +13,8 @@ module Api exposing
     , deletePrinter
     , deviceName
     , deviceTarget
+    , printerFromDevice
+    , prepareImage
     , discoverPrinters
     , errorToString
     , fromResult
@@ -34,6 +36,7 @@ module Api exposing
 -}
 
 import Dict exposing (Dict)
+import File exposing (File)
 import Http
 import Json.Decode as D
 import Json.Encode as E
@@ -90,8 +93,72 @@ errorToString error =
         Http.BadStatus status ->
             "the server returned status " ++ String.fromInt status
 
+        -- Either the server's own explanation, which is the most useful thing
+        -- to show, or a note that its reply could not be read. See expectJson.
         Http.BadBody message ->
-            "unexpected response: " ++ message
+            message
+
+
+{-| Http.expectJson, except that a failure carries the server's reason.
+
+The server answers every error with `{"error": "..."}` — "printer is not ready:
+media=paper empty", "decode image: unknown format". The standard expectation
+throws that body away and keeps only the status code, which turned every one of
+them into "the server returned status 502". The reason travels as a BadBody so
+that the rest of the application keeps handling plain Http.Error.
+
+-}
+expectJson : (Result Http.Error a -> msg) -> D.Decoder a -> Http.Expect msg
+expectJson toMsg decoder =
+    Http.expectStringResponse toMsg
+        (\response ->
+            case response of
+                Http.GoodStatus_ _ body ->
+                    D.decodeString decoder body
+                        |> Result.mapError (\err -> Http.BadBody ("unexpected response: " ++ D.errorToString err))
+
+                _ ->
+                    Err (failure response)
+        )
+
+
+{-| Http.expectWhatever, with the server's reason on failure like expectJson.
+-}
+expectWhatever : (Result Http.Error () -> msg) -> Http.Expect msg
+expectWhatever toMsg =
+    Http.expectStringResponse toMsg
+        (\response ->
+            case response of
+                Http.GoodStatus_ _ _ ->
+                    Ok ()
+
+                _ ->
+                    Err (failure response)
+        )
+
+
+failure : Http.Response String -> Http.Error
+failure response =
+    case response of
+        Http.BadUrl_ url ->
+            Http.BadUrl url
+
+        Http.Timeout_ ->
+            Http.Timeout
+
+        Http.NetworkError_ ->
+            Http.NetworkError
+
+        Http.BadStatus_ metadata body ->
+            case D.decodeString (D.field "error" D.string) body of
+                Ok reason ->
+                    Http.BadBody reason
+
+                Err _ ->
+                    Http.BadStatus metadata.statusCode
+
+        Http.GoodStatus_ _ _ ->
+            Http.BadBody "unexpected response"
 
 
 
@@ -102,7 +169,7 @@ listLabels : (Result Http.Error (List Label) -> msg) -> Cmd msg
 listLabels toMsg =
     Http.get
         { url = Url.absolute [ "api", "labels" ] []
-        , expect = Http.expectJson toMsg (D.list Types.decodeLabel)
+        , expect = expectJson toMsg (D.list Types.decodeLabel)
         }
 
 
@@ -110,7 +177,7 @@ getLabel : String -> (Result Http.Error Label -> msg) -> Cmd msg
 getLabel id toMsg =
     Http.get
         { url = Url.absolute [ "api", "labels", id ] []
-        , expect = Http.expectJson toMsg Types.decodeLabel
+        , expect = expectJson toMsg Types.decodeLabel
         }
 
 
@@ -119,7 +186,7 @@ createLabel label toMsg =
     Http.post
         { url = Url.absolute [ "api", "labels" ] []
         , body = Http.jsonBody (Types.encodeLabel label)
-        , expect = Http.expectJson toMsg Types.decodeLabel
+        , expect = expectJson toMsg Types.decodeLabel
         }
 
 
@@ -128,7 +195,7 @@ saveLabel label toMsg =
     request "PUT"
         (Url.absolute [ "api", "labels", label.id ] [])
         (Http.jsonBody (Types.encodeLabel label))
-        (Http.expectJson toMsg Types.decodeLabel)
+        (expectJson toMsg Types.decodeLabel)
 
 
 deleteLabel : String -> (Result Http.Error () -> msg) -> Cmd msg
@@ -136,14 +203,14 @@ deleteLabel id toMsg =
     request "DELETE"
         (Url.absolute [ "api", "labels", id ] [])
         Http.emptyBody
-        (Http.expectWhatever toMsg)
+        (expectWhatever toMsg)
 
 
 listMedia : (Result Http.Error (List Media) -> msg) -> Cmd msg
 listMedia toMsg =
     Http.get
         { url = Url.absolute [ "api", "media" ] []
-        , expect = Http.expectJson toMsg (D.list Types.decodeMedia)
+        , expect = expectJson toMsg (D.list Types.decodeMedia)
         }
 
 
@@ -152,13 +219,13 @@ createMedia media toMsg =
     Http.post
         { url = Url.absolute [ "api", "media" ] []
         , body = Http.jsonBody (Types.encodeMedia media)
-        , expect = Http.expectJson toMsg Types.decodeMedia
+        , expect = expectJson toMsg Types.decodeMedia
         }
 
 
 deleteMedia : String -> (Result Http.Error () -> msg) -> Cmd msg
 deleteMedia id toMsg =
-    request "DELETE" (Url.absolute [ "api", "media", id ] []) Http.emptyBody (Http.expectWhatever toMsg)
+    request "DELETE" (Url.absolute [ "api", "media", id ] []) Http.emptyBody (expectWhatever toMsg)
 
 
 createPrinter : Printer -> (Result Http.Error Printer -> msg) -> Cmd msg
@@ -166,7 +233,7 @@ createPrinter printer toMsg =
     Http.post
         { url = Url.absolute [ "api", "printers" ] []
         , body = Http.jsonBody (Types.encodePrinter printer)
-        , expect = Http.expectJson toMsg Types.decodePrinter
+        , expect = expectJson toMsg Types.decodePrinter
         }
 
 
@@ -175,19 +242,19 @@ updatePrinter printer toMsg =
     request "PUT"
         (Url.absolute [ "api", "printers", printer.id ] [])
         (Http.jsonBody (Types.encodePrinter printer))
-        (Http.expectJson toMsg Types.decodePrinter)
+        (expectJson toMsg Types.decodePrinter)
 
 
 deletePrinter : String -> (Result Http.Error () -> msg) -> Cmd msg
 deletePrinter id toMsg =
-    request "DELETE" (Url.absolute [ "api", "printers", id ] []) Http.emptyBody (Http.expectWhatever toMsg)
+    request "DELETE" (Url.absolute [ "api", "printers", id ] []) Http.emptyBody (expectWhatever toMsg)
 
 
 listPrinters : (Result Http.Error (List Printer) -> msg) -> Cmd msg
 listPrinters toMsg =
     Http.get
         { url = Url.absolute [ "api", "printers" ] []
-        , expect = Http.expectJson toMsg (D.list Types.decodePrinter)
+        , expect = expectJson toMsg (D.list Types.decodePrinter)
         }
 
 
@@ -237,11 +304,39 @@ deviceTarget device =
     device.target
 
 
+{-| A printer set up from what discovery found, with the settings a printer
+starts with before anyone has changed one.
+-}
+printerFromDevice : Device -> Printer
+printerFromDevice device =
+    { id = ""
+    , name = deviceName device
+    , transport = device.target
+    , dpi = 203
+    , density = 8
+    , speed = 4
+    , rotate180 = False
+    , mediaId = ""
+    }
+
+
+{-| Send an image file to be made into what a label keeps: greyscale, and no
+larger than the printer can use. The reply is the prepared image as base64.
+-}
+prepareImage : File -> (Result Http.Error String -> msg) -> Cmd msg
+prepareImage file toMsg =
+    Http.post
+        { url = Url.absolute [ "api", "images" ] []
+        , body = Http.fileBody file
+        , expect = expectJson toMsg (D.field "data" D.string)
+        }
+
+
 discoverPrinters : (Result Http.Error (List Device) -> msg) -> Cmd msg
 discoverPrinters toMsg =
     Http.get
         { url = Url.absolute [ "api", "printers", "discover" ] []
-        , expect = Http.expectJson toMsg (D.list decodeDevice)
+        , expect = expectJson toMsg (D.list decodeDevice)
         }
 
 
@@ -266,7 +361,7 @@ listFonts : (Result Http.Error (List String) -> msg) -> Cmd msg
 listFonts toMsg =
     Http.get
         { url = Url.absolute [ "api", "fonts" ] []
-        , expect = Http.expectJson toMsg (D.list D.string)
+        , expect = expectJson toMsg (D.list D.string)
         }
 
 
@@ -298,7 +393,7 @@ printLabel labelId destination copies params toMsg =
                     , ( "params", E.dict identity E.string params )
                     ]
                 )
-        , expect = Http.expectWhatever toMsg
+        , expect = expectWhatever toMsg
         }
 
 
@@ -378,7 +473,7 @@ preview label scale params toMsg =
                     , ( "params", E.dict identity E.string params )
                     ]
                 )
-        , expect = Http.expectJson toMsg decodePreview
+        , expect = expectJson toMsg decodePreview
         }
 
 
