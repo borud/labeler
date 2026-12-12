@@ -426,18 +426,18 @@ func TestComposedQRContentRoundTrips(t *testing.T) {
 	}{
 		{
 			"web address",
-			model.QRProps{Kind: model.QRURL, Data: "norbit.example/p", ECC: model.ECCMedium, ModuleDots: 4},
-			"https://norbit.example/p",
+			model.QRProps{Kind: model.QRURL, Data: "acme.example/p", ECC: model.ECCMedium, ModuleDots: 4},
+			"https://acme.example/p",
 		},
 		{
 			"wifi",
 			model.QRProps{
 				Kind:       model.QRWiFi,
-				WiFi:       &model.QRWiFiContent{SSID: "Norbit Guest", Password: "hunter2", Security: "WPA"},
+				WiFi:       &model.QRWiFiContent{SSID: "ACME Guest", Password: "hunter2", Security: "WPA"},
 				ECC:        model.ECCMedium,
 				ModuleDots: 4,
 			},
-			"WIFI:T:WPA;S:Norbit Guest;P:hunter2;;",
+			"WIFI:T:WPA;S:ACME Guest;P:hunter2;;",
 		},
 		{
 			"phone",

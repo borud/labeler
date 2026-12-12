@@ -21,7 +21,7 @@ const DefaultDPI = 203
 //
 // These are the firmware's own numbers rather than dpi/25.4. At 203 dpi the
 // arithmetic value is 7.992, but the firmware uses 8: a 50 mm label measures
-// exactly 400 dots on an XP-420B, not 399. See plan/research.md.
+// exactly 400 dots on an XP-420B, not 399.
 func DotsPerMMAt(dpi int) float64 {
 	switch dpi {
 	case 203:

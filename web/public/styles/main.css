@@ -1,6 +1,6 @@
 /* Foundations: colour, type and the shell each screen sits in.
  *
- * The palette is the Modernist system from plan/design/design-input/tokens.css.
+ * The palette is the Modernist system.
  * Zones are told apart by fill and elevation rather than by borders, so the
  * page reads as areas rather than as a grid of ruled boxes. Exactly one 1px
  * rule is used anywhere, under the app bar.

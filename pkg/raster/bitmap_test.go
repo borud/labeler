@@ -191,7 +191,7 @@ func TestDrawClipsAtDestinationEdge(t *testing.T) {
 
 func TestTSPLBitsInvertPolarity(t *testing.T) {
 	// TSPL BITMAP uses 0 for a black dot, the opposite of our in-memory
-	// convention. Verified on an XP-420B; see plan/research.md.
+	// convention. Verified on an XP-420B.
 	b := mustNew(t, 8, 1)
 
 	if got := b.TSPLBits(); got[0] != 0xFF {

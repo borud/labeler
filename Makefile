@@ -133,7 +133,7 @@ cleantest:
 count:
 	@gocloc --not-match-d='dist/' .
 
-# One .deb per architecture in dist/. The Pi at a Raspberry Pi wants the armhf one.
+# One .deb per architecture in dist/. A Raspberry Pi wants the armhf one.
 package: $(addprefix package-,$(ARCHITECTURES))
 
 package-amd64 package-arm64 package-arm: package-%: build-linux

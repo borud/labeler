@@ -208,8 +208,7 @@ func (b *Bitmap) drawWithin(src, footprint *Bitmap, x, y int) {
 // set, so they print as nothing.
 //
 // The polarity was verified on an XP-420B by printing a block whose left half
-// was 0x00 and right half 0xFF; the left half came out black. See
-// plan/research.md.
+// was 0x00 and right half 0xFF; the left half came out black.
 func (b *Bitmap) TSPLBits() []byte {
 	out := make([]byte, len(b.Bits))
 	for i, v := range b.Bits {

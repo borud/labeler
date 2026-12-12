@@ -12,25 +12,40 @@ and the first one implemented; prototyped against an Xprinter XP-420B.
 
 ## Building
 
-    make
+```sh
+make
+```
 
-Requires Go 1.25+, Elm 0.19.1, and `ver`, `revive`, `staticcheck` on PATH
-(`make install-deps` covers the last three).
+Requires Go 1.25+, Elm 0.19.1 and elm-test, plus `revive` and `staticcheck`
+on PATH (`make install-deps` installs the Go tools).
+
+## Packaging
+
+```sh
+make package
+```
+
+Builds a `.deb` per architecture (amd64, arm64, armhf) into `dist/` using
+`nfpm`. The package installs `labelerd` as a systemd service listening on port
+80, with its database in `/var/lib/labeler`. Settings live in
+`/etc/default/labeler`.
 
 ## Layout
 
-    cmd/labelerd/        the server binary
-    pkg/model/        label, object, media and printer types
-    pkg/raster/       document -> 1-bit bitmap at 203 dpi
-    pkg/tspl/         TSPL command emission
-    pkg/store/        persistence; sqlitestore implementation
-    pkg/api/          REST handlers
-    pkg/printer/      transports to the physical printer
-    pkg/web/          embedded frontend
-    web/              Elm sources
-    plan/             design notes, research and the implementation plan
+```text
+cmd/labelerd/     the server binary
+pkg/model/        label, object, media and printer types
+pkg/raster/       document -> 1-bit bitmap at 203 dpi
+pkg/store/        persistence; sqlitestore implementation
+pkg/api/          REST handlers
+pkg/printer/      transports to the physical printer
+pkg/cli/          command line interface
+pkg/web/          embedded frontend
+web/              Elm sources
+deb/, etc/, systemd/  Debian packaging
+```
 
-Start with `plan/research.md` for how TSPL works and why this renders the way it
-does, then `plan/plan.md` for what is built and in what order.
-`plan/design/decisions.md` covers the interface: what the design handoff asked
-for, what was followed, and what was not.
+## License
+
+Apache License 2.0; see [LICENSE](LICENSE). The bundled fonts in
+`pkg/raster/fonts/` are under their own licenses, included alongside them.

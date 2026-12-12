@@ -57,8 +57,8 @@ func TestQRPayloadByKind(t *testing.T) {
 		},
 		{
 			"wifi",
-			model.QRProps{Kind: model.QRWiFi, WiFi: &model.QRWiFiContent{SSID: "norbit", Password: "secret", Security: "WPA"}},
-			"WIFI:T:WPA;S:norbit;P:secret;;",
+			model.QRProps{Kind: model.QRWiFi, WiFi: &model.QRWiFiContent{SSID: "acme", Password: "secret", Security: "WPA"}},
+			"WIFI:T:WPA;S:acme;P:secret;;",
 		},
 		{
 			// An empty password means an open network, whatever the security
@@ -115,11 +115,11 @@ func TestWiFiPayloadEscapesDelimiters(t *testing.T) {
 func TestCardPayload(t *testing.T) {
 	props := model.QRProps{
 		Kind: model.QRCard,
-		Card: &model.QRCardContent{Name: "Ada Lovelace", Organisation: "Norbit", Email: "ada@example.com"},
+		Card: &model.QRCardContent{Name: "Ada Lovelace", Organisation: "ACME", Email: "ada@example.com"},
 	}
 
 	got := props.Payload()
-	for _, want := range []string{"BEGIN:VCARD", "VERSION:3.0", "FN:Ada Lovelace", "ORG:Norbit", "EMAIL:ada@example.com", "END:VCARD"} {
+	for _, want := range []string{"BEGIN:VCARD", "VERSION:3.0", "FN:Ada Lovelace", "ORG:ACME", "EMAIL:ada@example.com", "END:VCARD"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("vcard missing %q:\n%s", want, got)
 		}
@@ -168,8 +168,8 @@ func TestTemplateSlotsReachQRContentFields(t *testing.T) {
 		t.Fatalf("Slots() = %v, want [pass ssid]", got)
 	}
 
-	bound := label.Bind(map[string]string{"ssid": "norbit", "pass": "hunter2"})
-	if got := bound.Objects[0].QR.Payload(); !strings.Contains(got, "S:norbit;") || !strings.Contains(got, "P:hunter2;") {
+	bound := label.Bind(map[string]string{"ssid": "acme", "pass": "hunter2"})
+	if got := bound.Objects[0].QR.Payload(); !strings.Contains(got, "S:acme;") || !strings.Contains(got, "P:hunter2;") {
 		t.Errorf("payload = %q", got)
 	}
 
