@@ -14,7 +14,7 @@ NATIVE_CGO := $(if $(filter Darwin,$(shell uname -s)),1,0)
 # The package version. The build stamp after the + makes every package build
 # sort after the last one, so installing a newer .deb is always an upgrade.
 # Override with: make package VERSION=0.2.0
-VERSION         ?= 0.2.0
+VERSION         ?= 0.2.1
 BUILD_STAMP     := $(shell date -u +%Y%m%d%H%M)
 PACKAGE_VERSION ?= $(VERSION)+$(BUILD_STAMP)
 export PACKAGE_VERSION
