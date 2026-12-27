@@ -113,3 +113,31 @@ func TestEmbeddedFrontendIsUsedWhenNoDirectoryIsGiven(t *testing.T) {
 		t.Errorf("status = %d, want 200 or 404", rec.Code)
 	}
 }
+
+func TestFrontendIsRevalidated(t *testing.T) {
+	handler, err := web.Handler(frontendDir(t))
+	if err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+
+	for _, path := range []string{"/", "/styles/main.css", "/quick"} {
+		rec := get(t, handler, path)
+		if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+			t.Errorf("%s: Cache-Control = %q, want no-cache", path, got)
+		}
+	}
+
+	first := get(t, handler, "/styles/main.css")
+	tag := first.Header().Get("ETag")
+	if tag == "" {
+		t.Fatal("no ETag on a static file")
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/styles/main.css", nil)
+	req.Header.Set("If-None-Match", tag)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotModified {
+		t.Errorf("revalidation status = %d, want 304", rec.Code)
+	}
+}

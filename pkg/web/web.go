@@ -7,7 +7,9 @@
 package web
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -60,8 +62,15 @@ func (h spaHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		name = "/index.html"
 	}
 
-	if f, err := h.root.Open(strings.TrimPrefix(name, "/")); err == nil {
-		f.Close()
+	// Every response is revalidated. The shell and the script it loads must
+	// come from the same build: a browser that kept an old elm.js under a new
+	// index.html starts an application that rejects what the page hands it,
+	// and shows a blank screen. The embedded files carry no modification time,
+	// so the ETag is what makes revalidating cheap.
+	w.Header().Set("Cache-Control", "no-cache")
+
+	if data, err := fs.ReadFile(h.root, strings.TrimPrefix(name, "/")); err == nil {
+		w.Header().Set("ETag", etag(data))
 		http.FileServerFS(h.root).ServeHTTP(w, r)
 		return
 	}
@@ -84,4 +93,10 @@ func (h spaHandler) serveIndex(w http.ResponseWriter) {
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write(data)
+}
+
+// etag names a file's content, so an unchanged file is answered with 304.
+func etag(data []byte) string {
+	sum := sha256.Sum256(data)
+	return `"` + hex.EncodeToString(sum[:16]) + `"`
 }
