@@ -27,10 +27,15 @@ const quickFont = "barlow condensed"
 
 // quickMarginsMM are the margins quick print offers, on every side of the
 // sticker. Normal is what an empty choice means.
+//
+// They are wider than the stock alone would need, because where the print
+// lands across the label varies by a millimetre or two from printer to printer
+// and roll to roll. Text set right up to the edge loses a letter to that; a
+// little more air costs a fraction of the type size.
 var quickMarginsMM = map[string]float64{
-	"tight":  1,
-	"normal": 2,
-	"wide":   4,
+	"tight":  2,
+	"normal": 4,
+	"wide":   6,
 }
 
 // quickRequest describes a one-line-of-thought label: some text, set as large

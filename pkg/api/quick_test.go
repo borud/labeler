@@ -100,9 +100,9 @@ func TestQuickPreview(t *testing.T) {
 		t.Errorf("lines = %q", got.Lines)
 	}
 
-	// Normal margin is 2 mm, which is 16 dots at 203 dpi.
+	// Normal margin is 4 mm, which is 31 dots at 203 dpi.
 	ink := previewInk(t, got)
-	if ink.Min.X < 16 || ink.Min.Y < 16 || ink.Max.X > 400-16 || ink.Max.Y > 320-16 {
+	if ink.Min.X < 31 || ink.Min.Y < 31 || ink.Max.X > 400-31 || ink.Max.Y > 320-31 {
 		t.Errorf("ink %v crosses the margin", ink)
 	}
 }
