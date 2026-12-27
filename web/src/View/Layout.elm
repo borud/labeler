@@ -12,6 +12,7 @@ import Update exposing (Msg(..))
 import View.Pages.Browse as Browse
 import View.Pages.Editor as EditorPage
 import View.Pages.Print as PrintPage
+import View.Pages.Quick as QuickPage
 import View.Pages.Settings as SettingsPage
 
 
@@ -31,6 +32,9 @@ view model =
 
             Settings forms ->
                 SettingsPage.view model forms
+
+            QuickPrinting quick ->
+                QuickPage.view model quick
         ]
 
 

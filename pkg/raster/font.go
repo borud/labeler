@@ -85,6 +85,9 @@ type FontSet struct {
 	// because a font is served once per browser cache and holding a second copy
 	// of thirty megabytes to save that is a poor trade.
 	sources map[variant]func() ([]byte, error)
+	// titles holds each family's name as its designer capitalised it, keyed
+	// by the lowercased name that labels store.
+	titles map[string]string
 }
 
 // Face names one available face.
@@ -167,6 +170,7 @@ func NewFontSet() (*FontSet, error) {
 	set := &FontSet{
 		fonts:   make(map[variant]*sfnt.Font, len(builtin)),
 		sources: make(map[variant]func() ([]byte, error), len(builtin)),
+		titles:  map[string]string{},
 	}
 	for _, b := range builtin {
 		f, err := sfnt.Parse(b.ttf)
@@ -285,9 +289,27 @@ func (fs *FontSet) register(name string, data []byte, source func() ([]byte, err
 		subfamily = "Regular"
 	}
 
+	// Some fonts get the legacy subfamily wrong — Caladea Bold Italic calls
+	// itself "Italic" there — and say it correctly only in the typographic
+	// one. That is only safe to trust when the typographic family is the same
+	// as the legacy family; otherwise the style lives in the family name and
+	// classify recovers it from there.
+	if typoFamily, err := f.Name(&buf, sfnt.NameIDTypographicFamily); err == nil && typoFamily == family {
+		if typoSubfamily, err := f.Name(&buf, sfnt.NameIDTypographicSubfamily); err == nil {
+			subfamily = typoSubfamily
+		}
+	}
+
 	v := classify(family, subfamily)
 	fs.fonts[v] = f
 	fs.sources[v] = source
+
+	// classify only lowercases and trims a style suffix, so the declared name
+	// cut to the same length is the family in its designer's capitalisation.
+	declared := strings.TrimSpace(family)
+	if len(declared) >= len(v.family) && strings.EqualFold(declared[:len(v.family)], v.family) {
+		fs.titles[v.family] = declared[:len(v.family)]
+	}
 	return nil
 }
 
@@ -389,6 +411,96 @@ func (fs *FontSet) Families() []string {
 	}
 	sort.Strings(families)
 	return families
+}
+
+// builtinTitles names the families that have no name table to take a title
+// from, or whose declared name is split across several families.
+var builtinTitles = map[string]string{
+	FamilySans:       "Go Sans",
+	FamilySansMedium: "Go Sans Medium",
+	FamilySmallCaps:  "Go Small Caps",
+	FamilyMono:       "Go Mono",
+	"ocr-a":          "OCR-A",
+	"ocr-b":          "OCR-B",
+}
+
+// substitutes names the commercial font each metric-compatible family stands
+// in for. Each one has the same advance widths as the font it replaces, so a
+// label laid out for Arial wraps identically in Arimo or Liberation Sans.
+var substitutes = map[string]string{
+	"arimo":            "Arial",
+	"liberation sans":  "Arial",
+	"tinos":            "Times New Roman",
+	"liberation serif": "Times New Roman",
+	"cousine":          "Courier New",
+	"liberation mono":  "Courier New",
+	"carlito":          "Calibri",
+	"caladea":          "Cambria",
+}
+
+// stickerFamilies are the families recommended for large sticker text.
+//
+// Each has a real bold and stays legible large on a 203 dpi head: no
+// hairlines, open apertures. Condensed faces lead because a sticker is a
+// short strip and they fit more characters across it.
+var stickerFamilies = map[string]bool{
+	"barlow condensed":        true,
+	"roboto condensed":        true,
+	"ibm plex sans condensed": true,
+	"fira sans condensed":     true,
+	"archivo narrow":          true,
+	"oswald":                  true,
+	"dejavu sans condensed":   true,
+	"atkinson hyperlegible":   true,
+	"liberation sans":         true,
+	"overpass":                true,
+}
+
+// FontName pairs the family a label stores with the name shown for it.
+type FontName struct {
+	Family string `json:"family"`
+	Name   string `json:"name"`
+	// Sticker marks a family recommended for large sticker text.
+	Sticker bool `json:"sticker"`
+}
+
+// DisplayName returns the name to show for a family. A metric-compatible
+// substitute is listed under the font it copies, with its own name in
+// parentheses, because that is the name people look for.
+func (fs *FontSet) DisplayName(family string) string {
+	title, ok := builtinTitles[family]
+	if !ok {
+		title, ok = fs.titles[family]
+	}
+	if !ok {
+		title = family
+	}
+
+	original, ok := substitutes[family]
+	if !ok {
+		return title
+	}
+	return fmt.Sprintf("%s (%s)", original, title)
+}
+
+// Names returns every family with its display name, sorted by display name so
+// the substitutes sit under the fonts they copy.
+func (fs *FontSet) Names() []FontName {
+	families := fs.Families()
+
+	names := make([]FontName, 0, len(families))
+	for _, family := range families {
+		names = append(names, FontName{
+			Family:  family,
+			Name:    fs.DisplayName(family),
+			Sticker: stickerFamilies[family],
+		})
+	}
+
+	sort.Slice(names, func(i, j int) bool {
+		return strings.ToLower(names[i].Name) < strings.ToLower(names[j].Name)
+	})
+	return names
 }
 
 // Face opens a face for the given family and style at a size in points.

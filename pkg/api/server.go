@@ -70,6 +70,11 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/labels/{id}/tspl", s.labelTSPL)
 	mux.HandleFunc("POST /api/labels/{id}/print", s.printLabel)
 
+	// Quick print sets some text as large as the loaded sticker allows and
+	// prints it, without a label ever being stored.
+	mux.HandleFunc("POST /api/quick/preview", s.quickPreview)
+	mux.HandleFunc("POST /api/quick/print", s.quickPrint)
+
 	mux.HandleFunc("GET /api/printers", s.listPrinters)
 	mux.HandleFunc("GET /api/printers/discover", s.discoverPrinters)
 	mux.HandleFunc("POST /api/printers", s.createPrinter)

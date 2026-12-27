@@ -6,12 +6,13 @@ module Main exposing (main)
 import Browser
 import Browser.Navigation as Nav
 import Html exposing (Html)
+import Json.Decode as D
 import Model exposing (Model)
 import Update exposing (Msg(..))
 import View.Layout as Layout
 
 
-main : Program () Model Msg
+main : Program D.Value Model Msg
 main =
     Browser.application
         { init = Update.init
@@ -35,11 +36,14 @@ when several are open.
 -}
 title : Model -> String
 title model =
-    case Model.editorOf model of
-        Just editor ->
+    case ( Model.editorOf model, Model.quickOf model ) of
+        ( _, Just _ ) ->
+            "Quick print — Label Designer"
+
+        ( Just editor, _ ) ->
             editor.label.name ++ " — Label Designer"
 
-        Nothing ->
+        ( Nothing, Nothing ) ->
             "Label Designer"
 
 

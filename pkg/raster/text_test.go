@@ -631,6 +631,33 @@ func TestItalicIsDistinctFromRegular(t *testing.T) {
 	}
 }
 
+func TestCaladeaHasBoldItalic(t *testing.T) {
+	// Caladea Bold Italic names itself "Italic" in the legacy subfamily and
+	// only says "Bold Italic" in the typographic one. Read naively it is filed
+	// as the italic, and a bold italic request falls back to upright bold.
+	fs := mustFontSet(t)
+
+	bold := textProps("Handgloves")
+	bold.Font = "caladea"
+	bold.Bold = true
+
+	boldItalic := bold
+	boldItalic.Italic = true
+
+	a, err := raster.DrawText(bold, 400, 40, testDPI, fs)
+	if err != nil {
+		t.Fatalf("DrawText: %v", err)
+	}
+	b, err := raster.DrawText(boldItalic, 400, 40, testDPI, fs)
+	if err != nil {
+		t.Fatalf("DrawText: %v", err)
+	}
+
+	if inkCount(a) == inkCount(b) {
+		t.Errorf("bold italic renders identically to bold (%d dots)", inkCount(a))
+	}
+}
+
 func TestOCRFamiliesAreWhole(t *testing.T) {
 	// The printer has OCR-A and OCR-B in firmware, so a label needing a machine
 	// readable line should be designable against the same shapes. OCR-A ships as

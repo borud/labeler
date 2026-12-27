@@ -1865,3 +1865,527 @@ button.size-tile:hover {
 .canvas-input {
     touch-action: none;
 }
+
+/* Quick print: the sticker is the text field.
+ *
+ * The screen is exactly the visible height (--quick-vh, set from the visual
+ * viewport by index.html, so it shrinks when the keyboard comes up): the
+ * sticker takes whatever room is left above the style toggles and the Print
+ * bar, and nothing scrolls.
+ *
+ * The colours below are scoped to the quick screen. The app's red (#ec3013)
+ * with white text fails contrast for a large primary button, so the Print bar
+ * uses a darker red in both themes; outlines and rules use stronger greys than
+ * the app's hairlines because on a phone they mark what can be tapped.
+ */
+.quick {
+    --quick-red: #c4260d;
+    --quick-print-edge: #c4260d;
+    --quick-focus: #9e1c07;
+    --quick-line: #555151;
+    --quick-muted: #57534f;
+    --quick-scrim: rgb(32 30 29 / 0.38);
+
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    height: var(--quick-vh, 100dvh);
+    overflow: hidden;
+    position: relative;
+    width: 100%;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .quick {
+        --quick-print-edge: #ffa48f;
+        --quick-focus: #ffa48f;
+        --quick-line: #bdb8b8;
+        --quick-muted: #dcd8d8;
+        --quick-scrim: rgb(0 0 0 / 0.55);
+    }
+}
+
+[data-theme="dark"] .quick {
+    --quick-print-edge: #ffa48f;
+    --quick-focus: #ffa48f;
+    --quick-line: #bdb8b8;
+    --quick-muted: #dcd8d8;
+    --quick-scrim: rgb(0 0 0 / 0.55);
+}
+
+.quick-vh {
+    clip: rect(0 0 0 0);
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+}
+
+.quick-icon {
+    fill: none;
+    flex: none;
+    height: 20px;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 2;
+    width: 20px;
+}
+
+/* The stage. A size container, so the sticker can be fitted to it with
+ * container units and no script: the image keeps its own proportions and is
+ * only ever scaled down, which is why the server is asked for a large one. */
+.quick-stage {
+    background: var(--zone-canvas);
+    container-type: size;
+    display: grid;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    place-items: center;
+    position: relative;
+}
+
+.quick-cap {
+    display: flex;
+    gap: 6px;
+    left: 10px;
+    position: absolute;
+    top: 8px;
+    z-index: 2;
+}
+
+.quick-top {
+    position: absolute;
+    right: 8px;
+    top: 8px;
+    z-index: 2;
+}
+
+.quick-chip,
+.quick-designer {
+    align-items: center;
+    background: var(--surface);
+    border: 1px solid var(--quick-line);
+    border-radius: 6px;
+    color: var(--text);
+    display: inline-flex;
+    font-family: var(--font);
+    font-size: 15px;
+    font-weight: 600;
+    gap: 6px;
+    min-height: 40px;
+    padding: 0 12px;
+    white-space: nowrap;
+}
+
+.quick-chip {
+    cursor: pointer;
+    max-width: 44vw;
+}
+
+.quick-chip.is-missing {
+    border: 2px solid var(--quick-focus);
+}
+
+.quick-chip-value {
+    font-variant-numeric: tabular-nums;
+}
+
+.quick-chip-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.quick-designer {
+    border-color: transparent;
+    font-weight: 500;
+    text-underline-offset: 3px;
+}
+
+.quick-sticker {
+    line-height: 0;
+    margin: 60px 18px 22px;
+    outline: 2px dashed transparent;
+    outline-offset: 5px;
+    position: relative;
+}
+
+.quick-sticker:focus-within {
+    outline-color: var(--quick-focus);
+}
+
+.quick-image {
+    background: #ffffff;
+    box-shadow: var(--shadow-md);
+    display: block;
+    height: auto;
+    max-height: calc(100cqh - 82px);
+    max-width: calc(100cqw - 36px);
+    width: auto;
+}
+
+.quick-placeholder {
+    align-items: center;
+    aspect-ratio: 5 / 4;
+    background: var(--surface);
+    border: 2px dashed var(--quick-line);
+    color: var(--text);
+    display: flex;
+    font-family: var(--font);
+    font-size: 16px;
+    font-weight: 600;
+    justify-content: center;
+    line-height: 1.3;
+    margin: 0;
+    max-height: calc(100cqh - 82px);
+    padding: 16px;
+    text-align: center;
+    width: min(calc(100cqw - 36px), 320px);
+}
+
+.quick-placeholder.failure {
+    color: var(--danger);
+}
+
+.quick-placeholder-action {
+    cursor: pointer;
+}
+
+/* The text field: over the whole sticker and invisible, so a tap anywhere on
+ * the sticker types on it. 16px stops iOS zooming in on focus. */
+.quick-ghost {
+    background: transparent;
+    border: 0;
+    caret-color: transparent;
+    color: transparent;
+    cursor: text;
+    font-size: 16px;
+    height: 100%;
+    inset: 0;
+    opacity: 0;
+    padding: 0;
+    position: absolute;
+    resize: none;
+    width: 100%;
+}
+
+.quick-ghost[hidden] {
+    display: none;
+}
+
+.quick-caret-layer {
+    display: none;
+    height: 100%;
+    inset: 0;
+    overflow: visible;
+    pointer-events: none;
+    position: absolute;
+    width: 100%;
+}
+
+.quick-sticker:focus-within .quick-caret-layer {
+    display: block;
+}
+
+/* Drawn on the sticker, which is white in either theme. */
+.quick-caret {
+    animation: quick-blink 1s steps(1) infinite;
+    stroke: #c4260d;
+    stroke-linecap: round;
+    stroke-width: 3px;
+    vector-effect: non-scaling-stroke;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .quick-caret {
+        animation: none;
+    }
+}
+
+@keyframes quick-blink {
+    50% {
+        opacity: 0;
+    }
+}
+
+.quick-hint {
+    align-items: center;
+    color: #57534f;
+    display: flex;
+    font-family: var(--font);
+    font-size: 18px;
+    font-weight: 600;
+    inset: 0;
+    justify-content: center;
+    line-height: 1.3;
+    pointer-events: none;
+    position: absolute;
+}
+
+.quick-hint[hidden],
+.quick-sticker:focus-within .quick-hint {
+    display: none;
+}
+
+.quick-clear {
+    align-items: center;
+    background: var(--surface);
+    border: 2px solid var(--quick-line);
+    border-radius: 50%;
+    bottom: -16px;
+    color: var(--text);
+    cursor: pointer;
+    display: flex;
+    height: 44px;
+    justify-content: center;
+    padding: 0;
+    position: absolute;
+    right: -16px;
+    width: 44px;
+    z-index: 3;
+}
+
+.quick-clear[hidden] {
+    display: none;
+}
+
+/* The style toggles. */
+.quick-tools {
+    background: var(--zone-canvas);
+    display: flex;
+    flex: none;
+    gap: 6px;
+    justify-content: center;
+    padding: 8px 10px;
+}
+
+.quick-tool {
+    align-items: center;
+    background: var(--surface);
+    border: 1px solid var(--quick-line);
+    border-radius: 6px;
+    color: var(--text);
+    cursor: pointer;
+    display: inline-flex;
+    flex: 1;
+    font-family: var(--font);
+    font-size: 15px;
+    font-weight: 600;
+    justify-content: center;
+    max-width: 64px;
+    min-height: 44px;
+    padding: 0;
+}
+
+.quick-tool[aria-pressed="true"] {
+    background: var(--text);
+    border-color: var(--text);
+    color: var(--bg);
+}
+
+.quick-tool-margin {
+    flex-direction: column;
+    font-size: 11px;
+    line-height: 1.1;
+}
+
+.quick-tool-aa {
+    font-size: 17px;
+    font-weight: 700;
+}
+
+.quick-tool-b {
+    font-size: 18px;
+    font-weight: 800;
+    line-height: 1;
+}
+
+.quick-actions {
+    background: var(--bg);
+    display: flex;
+    flex: none;
+    gap: 8px;
+    padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
+}
+
+.quick-print {
+    align-items: center;
+    background: var(--quick-red);
+    border: 0;
+    border-radius: 6px;
+    box-shadow: inset 0 0 0 2px var(--quick-print-edge);
+    color: #ffffff;
+    cursor: pointer;
+    display: inline-flex;
+    flex: 1;
+    font-family: var(--font);
+    font-size: 18px;
+    font-weight: 700;
+    gap: 8px;
+    justify-content: center;
+    min-height: 52px;
+    padding: 0 20px;
+}
+
+.quick-print:disabled {
+    background: var(--surface-sunken);
+    box-shadow: inset 0 0 0 1px var(--quick-line);
+    color: var(--quick-muted);
+    cursor: default;
+}
+
+.quick-print.is-busy:disabled {
+    background: var(--quick-red);
+    box-shadow: inset 0 0 0 2px var(--quick-print-edge);
+    color: #ffffff;
+}
+
+.quick-no-printer {
+    align-items: center;
+    color: var(--text);
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    font-size: 15px;
+    gap: 8px;
+    margin: 0;
+}
+
+/* Sheets: lists that slide up over the screen. */
+.quick-sheet-host {
+    inset: 0;
+    position: absolute;
+    z-index: 20;
+}
+
+.quick-scrim {
+    background: var(--quick-scrim);
+    border: 0;
+    inset: 0;
+    padding: 0;
+    position: absolute;
+    width: 100%;
+}
+
+.quick-sheet {
+    background: var(--surface);
+    border-radius: 14px 14px 0 0;
+    bottom: 0;
+    box-shadow: var(--shadow-lg);
+    color: var(--text);
+    left: 0;
+    max-height: 82%;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 0 16px calc(16px + env(safe-area-inset-bottom));
+    position: absolute;
+    right: 0;
+}
+
+.quick-sheet-header {
+    align-items: center;
+    background: var(--surface);
+    display: flex;
+    justify-content: space-between;
+    padding-top: 4px;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+}
+
+.quick-sheet-header h2 {
+    font-size: 17px;
+}
+
+.quick-sheet-close {
+    align-items: center;
+    background: none;
+    border: 0;
+    color: var(--text);
+    cursor: pointer;
+    display: flex;
+    height: 44px;
+    justify-content: center;
+    width: 44px;
+}
+
+.quick-sheet-note {
+    color: var(--quick-muted);
+    font-size: 13px;
+    margin: 4px 0 12px;
+}
+
+.quick-group {
+    color: var(--quick-muted);
+    font-size: 14px;
+    margin: 14px 0 6px;
+}
+
+.quick-list {
+    display: grid;
+    gap: 6px;
+}
+
+/* Rows off screen are not drawn, so a font list only downloads the faces
+ * someone scrolls to. */
+.quick-choice {
+    align-items: center;
+    background: var(--surface);
+    border: 1px solid var(--quick-line);
+    border-radius: 6px;
+    color: var(--text);
+    contain-intrinsic-size: auto 52px;
+    content-visibility: auto;
+    cursor: pointer;
+    display: flex;
+    font-family: var(--font);
+    font-size: 16px;
+    font-weight: 600;
+    gap: 12px;
+    min-height: 52px;
+    padding: 0 12px;
+    text-align: left;
+}
+
+.quick-choice[aria-pressed="true"] {
+    border: 2px solid var(--text);
+}
+
+.quick-choice .quick-icon {
+    margin-left: auto;
+    visibility: hidden;
+}
+
+.quick-choice[aria-pressed="true"] .quick-icon {
+    visibility: visible;
+}
+
+.quick-font-name {
+    font-size: 20px;
+    line-height: 1.2;
+}
+
+.quick-mini {
+    flex: none;
+    height: 40px;
+    width: 40px;
+}
+
+.quick-mini rect {
+    fill: #ffffff;
+    stroke: var(--text);
+    stroke-width: 2px;
+    vector-effect: non-scaling-stroke;
+}
+
+/* The notice bar sits at the bottom of every other screen. Here that is where
+ * the Print bar is, so it moves to the top. */
+.app:has(.quick) .notice {
+    animation: none;
+    border-bottom: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    bottom: auto;
+    top: 8px;
+}

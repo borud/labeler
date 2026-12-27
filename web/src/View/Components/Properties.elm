@@ -364,9 +364,7 @@ textFields model editor object data =
             , Attr.attribute "aria-label" "Font"
             , onInput (\v -> set (\d -> { d | font = v }))
             ]
-            (Api.withDefault [ "sans" ] model.fonts
-                |> List.map (\family -> option [ value family, Attr.selected (family == data.font) ] [ text family ])
-            )
+            (fontOptions model data.font)
         , div [ class "micro-control" ]
             [ pointSize data.sizePt (\n -> set (\d -> { d | sizePt = n }))
             , span [ class "unit" ] [ text "pt" ]
@@ -798,9 +796,7 @@ barcodeFields model editor object data =
         [ field "Show" [ checkbox "Human readable" data.showText (\v -> set (\d -> { d | showText = v })) ]
         , field "Font"
             [ select [ class "select", onInput (\v -> set (\d -> { d | font = v })) ]
-                (Api.withDefault [ "sans" ] model.fonts
-                    |> List.map (\family -> option [ value family, Attr.selected (family == data.font) ] [ text family ])
-                )
+                (fontOptions model data.font)
             ]
         , field "Size"
             [ pointSize data.sizePt (\n -> set (\d -> { d | sizePt = n }))
@@ -1267,3 +1263,12 @@ roundTo places n =
             toFloat (10 ^ places)
     in
     toFloat (round (n * factor)) / factor
+
+
+{-| The font menu's entries, falling back to the built-in family until the
+list has loaded.
+-}
+fontOptions : Model -> String -> List (Html Msg)
+fontOptions model current =
+    Api.withDefault [ { family = "sans", name = "Go Sans", sticker = False } ] model.fonts
+        |> List.map (\f -> option [ value f.family, Attr.selected (f.family == current) ] [ text f.name ])

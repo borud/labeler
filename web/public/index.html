@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
     <title>Label Designer</title>
     <link rel="stylesheet" href="/styles/main.css">
     <link rel="stylesheet" href="/styles/components.css">
@@ -14,7 +14,41 @@
     <div id="app"></div>
     <script src="/elm.js"></script>
     <script>
-        Elm.Main.init({ node: document.getElementById("app") });
+        // Quick print choices are remembered per phone. The width decides
+        // whether a narrow screen opening / is sent to /quick.
+        var quickKey = "labeler.quick";
+        var quick = null;
+        try {
+            quick = JSON.parse(localStorage.getItem(quickKey));
+        } catch (e) {}
+        var app = Elm.Main.init({
+            node: document.getElementById("app"),
+            flags: { width: window.innerWidth, quick: quick }
+        });
+        if (app.ports && app.ports.storeQuickSettings) {
+            app.ports.storeQuickSettings.subscribe(function (settings) {
+                try {
+                    localStorage.setItem(quickKey, JSON.stringify(settings));
+                } catch (e) {}
+            });
+        }
+
+        // Quick print keeps the sticker and the Print bar on screen while the
+        // keyboard is up. Chrome on Android shrinks the page for the keyboard
+        // (interactive-widget above), but Safari on iOS only shrinks the
+        // visual viewport and scrolls the page under it. The visible height
+        // is handed to the stylesheet as --quick-vh, and the page is held at
+        // the top, so the quick screen is laid out in what can be seen.
+        if (window.visualViewport) {
+            var vv = window.visualViewport;
+            var fitQuick = function () {
+                document.documentElement.style.setProperty("--quick-vh", vv.height + "px");
+                if (window.scrollY !== 0 && document.querySelector(".quick")) window.scrollTo(0, 0);
+            };
+            vv.addEventListener("resize", fitQuick);
+            vv.addEventListener("scroll", fitQuick);
+            fitQuick();
+        }
     </script>
 </body>
 </html>

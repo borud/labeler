@@ -155,6 +155,12 @@ func (s *Server) buildJob(ctx context.Context, labelID, printerID, target string
 		return printJob{}, err
 	}
 
+	return newPrintJob(result.Bitmap, media, settings, destination, profile, copies), nil
+}
+
+// newPrintJob puts a rendered bitmap together with where it is going and the
+// printer settings it goes with.
+func newPrintJob(bitmap *raster.Bitmap, media model.Media, settings model.Printer, destination string, profile libmodel.Profile, copies int) printJob {
 	if copies < 1 {
 		copies = 1
 	}
@@ -162,7 +168,7 @@ func (s *Server) buildJob(ctx context.Context, labelID, printerID, target string
 	return printJob{
 		Job: printer.Job{
 			Media:     media,
-			Image:     result.Bitmap.Gray(),
+			Image:     bitmap.Gray(),
 			Copies:    copies,
 			Density:   settings.Density,
 			Speed:     settings.Speed,
@@ -170,7 +176,7 @@ func (s *Server) buildJob(ctx context.Context, labelID, printerID, target string
 		},
 		Target:  destination,
 		Profile: profile,
-	}, nil
+	}
 }
 
 // boundLabel loads a label and substitutes any template slots.

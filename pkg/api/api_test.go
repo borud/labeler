@@ -596,17 +596,30 @@ func TestListFonts(t *testing.T) {
 	// report the real set rather than a hardcoded list.
 	srv, _ := newServer(t)
 
-	var families []string
-	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/fonts", nil), http.StatusOK, &families)
+	var fonts []raster.FontName
+	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/fonts", nil), http.StatusOK, &fonts)
 
-	found := false
-	for _, f := range families {
-		if f == raster.FamilySans {
-			found = true
+	names := map[string]string{}
+	stickers := 0
+	for _, f := range fonts {
+		names[f.Family] = f.Name
+		if f.Sticker {
+			stickers++
 		}
 	}
-	if !found {
-		t.Errorf("families = %v, want them to include %q", families, raster.FamilySans)
+
+	// Every recommended sticker family must exist, or the phone recommends a
+	// font that is not there.
+	if stickers != 10 {
+		t.Errorf("%d families are marked for stickers, want 10", stickers)
+	}
+	if _, ok := names[raster.FamilySans]; !ok {
+		t.Errorf("fonts = %v, want them to include %q", fonts, raster.FamilySans)
+	}
+
+	// A metric-compatible substitute is listed under the font it copies.
+	if got, want := names["arimo"], "Arial (Arimo)"; got != want {
+		t.Errorf("arimo is listed as %q, want %q", got, want)
 	}
 }
 
@@ -660,12 +673,12 @@ func TestFontStylesheetDeclaresEveryFace(t *testing.T) {
 
 	// Every family the render endpoint offers must be declared, or a label can
 	// name a font the editor cannot show.
-	var families []string
-	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/fonts", nil), http.StatusOK, &families)
+	var fonts []raster.FontName
+	decodeBody(t, do(t, http.MethodGet, srv.URL+"/api/fonts", nil), http.StatusOK, &fonts)
 
-	for _, family := range families {
-		if !strings.Contains(css, `font-family: "`+family+`"`) {
-			t.Errorf("family %q is renderable but not declared in the stylesheet", family)
+	for _, f := range fonts {
+		if !strings.Contains(css, `font-family: "`+f.Family+`"`) {
+			t.Errorf("family %q is renderable but not declared in the stylesheet", f.Family)
 		}
 	}
 }

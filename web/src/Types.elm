@@ -13,6 +13,12 @@ module Types exposing
     , Label
     , LineData
     , LineDirection(..)
+    , Margin(..)
+    , allMargins
+    , marginFromString
+    , marginLabel
+    , nextMargin
+    , marginToString
     , Media
     , MediaKind(..)
     , Object
@@ -1757,3 +1763,80 @@ encodePrinter printer =
         , ( "rotate180", E.bool printer.rotate180 )
         , ( "mediaId", E.string printer.mediaId )
         ]
+
+
+-- QUICK PRINT
+
+
+{-| The blank space kept on every side of a quick-print sticker.
+
+Three steps rather than a number: on a phone a choice between three buttons is
+one tap, and the difference between 2 and 2.5 mm is not one anybody asks for.
+
+-}
+type Margin
+    = MarginTight
+    | MarginNormal
+    | MarginWide
+
+
+allMargins : List Margin
+allMargins =
+    [ MarginTight, MarginNormal, MarginWide ]
+
+
+marginToString : Margin -> String
+marginToString margin =
+    case margin of
+        MarginTight ->
+            "tight"
+
+        MarginNormal ->
+            "normal"
+
+        MarginWide ->
+            "wide"
+
+
+{-| Anything unrecognised is the default, as it is on the server.
+-}
+marginFromString : String -> Margin
+marginFromString raw =
+    case raw of
+        "tight" ->
+            MarginTight
+
+        "wide" ->
+            MarginWide
+
+        _ ->
+            MarginNormal
+
+
+{-| The margin after this one, round from wide back to tight, for a single
+button that steps through them.
+-}
+nextMargin : Margin -> Margin
+nextMargin margin =
+    case margin of
+        MarginTight ->
+            MarginNormal
+
+        MarginNormal ->
+            MarginWide
+
+        MarginWide ->
+            MarginTight
+
+
+marginLabel : Margin -> String
+marginLabel margin =
+    case margin of
+        MarginTight ->
+            "Tight"
+
+        MarginNormal ->
+            "Normal"
+
+        MarginWide ->
+            "Wide"

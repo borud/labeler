@@ -17,7 +17,7 @@ const fontCacheControl = "public, max-age=31536000, immutable"
 // listFonts reports the font families available for text objects, so the
 // designer offers exactly what the renderer can actually use.
 func (s *Server) listFonts(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.fonts.Families())
+	writeJSON(w, http.StatusOK, s.fonts.Names())
 }
 
 // fontStylesheet generates @font-face rules for every available face.

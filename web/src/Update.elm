@@ -1,4 +1,4 @@
-module Update exposing (Align(..), Msg(..), alignSelected, canvasViewportId, init, printerFor, sizeTileId, stockWidthId, update, subscriptions)
+module Update exposing (Align(..), Msg(..), acceptQuickPreview, afterQuickPrint, alignSelected, quickTextId, canvasViewportId, init, printerFor, sizeTileId, stockWidthId, update, subscriptions)
 
 {-| State transitions.
 -}
@@ -14,6 +14,7 @@ import File.Select as Select
 import Http
 import Json.Decode as D
 import Model exposing (DragMode(..), Editor, Model, NoticeKind(..), Page(..))
+import Ports
 import Process
 import Route
 import Task
@@ -39,7 +40,7 @@ type Msg
     | GotLabels (Result Http.Error (List Label))
     | GotMedia (Result Http.Error (List Media))
     | GotPrinters (Result Http.Error (List Printer))
-    | GotFonts (Result Http.Error (List String))
+    | GotFonts (Result Http.Error (List Api.FontName))
       -- browsing
     | OpenLabel String
     | GotLabel (Result Http.Error Label)
@@ -125,11 +126,30 @@ type Msg
     | Printed (Result Http.Error ())
     | DismissNotice
     | ExpireNotice Model.Notice
+      -- quick print
+    | QuickSetText String
+    | QuickClear
+    | QuickSetFont String
+    | QuickToggleBold
+    | QuickToggleWrap
+    | QuickRotate
+    | QuickCycleMargin
+    | QuickPickPrinter String
+    | QuickOpenSheet Model.QuickSheet
+    | QuickCloseSheet
+    | QuickSetStock String
+    | QuickDebounced Int
+    | QuickPreviewed Int (Result Http.Error Api.QuickPreview)
+    | QuickPrint
+    | QuickPrinted (Result Http.Error ())
 
 
-init : () -> Url -> Nav.Key -> ( Model, Cmd Msg )
-init _ url key =
+init : D.Value -> Url -> Nav.Key -> ( Model, Cmd Msg )
+init flags url key =
     let
+        start =
+            Ports.decodeFlags flags
+
         model =
             { key = key
             , labels = Loading
@@ -139,10 +159,20 @@ init _ url key =
             , fonts = Loading
             , page = Browsing Nothing
             , notice = Nothing
+            , quickSettings = start.quickSettings
             }
 
+        -- A phone opening the library is sent to quick print, once, on
+        -- arrival. Replacing rather than pushing keeps back from returning to
+        -- a page that would only redirect again.
         ( routed, routeCmd ) =
-            goTo (Route.fromUrl url) model
+            case Route.redirectOnStart start.width url of
+                Just target ->
+                    goTo target model
+                        |> withCmd (Nav.replaceUrl key (Route.toPath target))
+
+                Nothing ->
+                    goTo (Route.fromUrl url) model
     in
     ( routed
     , Cmd.batch
@@ -179,6 +209,21 @@ goTo route model =
                 , Api.discoverPrinters GotDevices
                 ]
             )
+
+        Route.Quick ->
+            case model.page of
+                QuickPrinting _ ->
+                    ( model, Cmd.none )
+
+                _ ->
+                    previewQuickNow { model | page = QuickPrinting (Model.newQuick model.quickSettings), devices = Loading }
+                        |> withCmd
+                            (Cmd.batch
+                                [ Api.listPrinters GotPrinters
+                                , Api.listMedia GotMedia
+                                , Api.discoverPrinters GotDevices
+                                ]
+                            )
 
         Route.Print id ->
             ( { model | devices = Loading }
@@ -272,7 +317,7 @@ transition msg model =
             ( { model | media = Api.fromResult result }, Cmd.none )
 
         GotPrinters result ->
-            ( { model | printers = Api.fromResult result }, Cmd.none )
+            printersArrived { model | printers = Api.fromResult result } model
 
         GotFonts result ->
             ( { model | fonts = Api.fromResult result }, Cmd.none )
@@ -872,6 +917,94 @@ transition msg model =
         DismissNotice ->
             ( { model | notice = Nothing }, Cmd.none )
 
+        QuickSetText text ->
+            scheduleQuickPreview (Model.mapQuick (\q -> { q | text = text }) model)
+
+        -- The text field keeps the keyboard: clearing is the start of typing
+        -- something else.
+        QuickClear ->
+            previewQuickNow (Model.mapQuick (\q -> { q | text = "" }) model)
+                |> withCmd (focus quickTextId)
+
+        QuickSetFont font ->
+            changeQuickSettings (\s -> { s | font = font }) (closeQuickSheet model)
+
+        QuickToggleBold ->
+            changeQuickSettings (\s -> { s | bold = not s.bold }) model
+
+        QuickToggleWrap ->
+            changeQuickSettings (\s -> { s | wrap = not s.wrap }) model
+
+        QuickCycleMargin ->
+            changeQuickSettings (\s -> { s | margin = Types.nextMargin s.margin }) model
+
+        QuickPickPrinter id ->
+            changeQuickSettings (\s -> { s | printerId = id }) (closeQuickSheet model)
+
+        QuickRotate ->
+            previewQuickNow (Model.mapQuick (\q -> { q | rotate = not q.rotate }) model)
+
+        QuickOpenSheet sheet ->
+            ( Model.mapQuick (\q -> { q | sheet = sheet }) model, Cmd.none )
+
+        QuickCloseSheet ->
+            ( closeQuickSheet model, Cmd.none )
+
+        QuickSetStock mediaId ->
+            setQuickStock mediaId model
+
+        QuickDebounced n ->
+            case Model.quickOf model of
+                Just quick ->
+                    if quick.seq == n && quick.sent /= n then
+                        sendQuickPreview model
+
+                    else
+                        ( model, Cmd.none )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        QuickPreviewed n result ->
+            let
+                accepted =
+                    Model.mapQuick (acceptQuickPreview n result) model
+            in
+            case Model.quickOf accepted of
+                Just quick ->
+                    if quick.queued then
+                        sendQuickPreview accepted
+
+                    else
+                        ( accepted, Cmd.none )
+
+                Nothing ->
+                    ( accepted, Cmd.none )
+
+        QuickPrint ->
+            startQuickPrint model
+
+        QuickPrinted result ->
+            let
+                settled =
+                    Model.mapQuick (afterQuickPrint result) model
+            in
+            case result of
+                Ok () ->
+                    ( info "Printed." settled, Cmd.none )
+
+                -- Someone changed the stock in the printer since this phone
+                -- last looked. Nothing printed; fetching the printers again
+                -- brings the new stock in, and printersArrived re-renders the
+                -- preview against it so the user sees what would print now.
+                Err (Http.BadStatus 409) ->
+                    ( problem settled "The label stock in the printer was changed. The preview now shows the new stock: check it and print again."
+                    , Api.listPrinters GotPrinters
+                    )
+
+                Err err ->
+                    ( problem settled ("Could not print: " ++ Api.errorToString err), Cmd.none )
+
         -- Only the notice the timer was started for. A newer one has its own.
         ExpireNotice notice ->
             if model.notice == Just notice then
@@ -880,6 +1013,218 @@ transition msg model =
             else
                 ( model, Cmd.none )
 
+
+
+-- QUICK PRINT
+
+
+{-| How long typing has to pause before the preview is asked for, in ms.
+
+Short, because the text is typed onto the sticker itself and has to appear
+there as it is typed. What keeps a fast typist from flooding the server is that
+only one request is ever out at a time, not the pause.
+
+-}
+quickPreviewDelay : Float
+quickPreviewDelay =
+    120
+
+
+{-| The id of the text field laid over the sticker.
+-}
+quickTextId : String
+quickTextId =
+    "quick-text"
+
+
+closeQuickSheet : Model -> Model
+closeQuickSheet =
+    Model.mapQuick (\q -> { q | sheet = Model.NoSheet })
+
+
+{-| Take the next request number and ask for a preview once typing pauses.
+
+Each keystroke supersedes the last, so only the final one in a burst reaches
+the server.
+
+-}
+scheduleQuickPreview : Model -> ( Model, Cmd Msg )
+scheduleQuickPreview model =
+    case Model.quickOf model of
+        Just quick ->
+            let
+                n =
+                    quick.seq + 1
+            in
+            ( Model.mapQuick (\q -> { q | seq = n }) model
+            , Process.sleep quickPreviewDelay |> Task.perform (\_ -> QuickDebounced n)
+            )
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+{-| Take the next request number and ask for a preview straight away.
+
+For a tap on a control: it is one deliberate change, not a burst.
+
+-}
+previewQuickNow : Model -> ( Model, Cmd Msg )
+previewQuickNow model =
+    sendQuickPreview (Model.mapQuick (\q -> { q | seq = q.seq + 1 }) model)
+
+
+{-| Ask for a preview of the current state under the current number, or, with
+one already out, queue it to go when that one returns.
+-}
+sendQuickPreview : Model -> ( Model, Cmd Msg )
+sendQuickPreview model =
+    case Model.quickOf model of
+        Just quick ->
+            case ( quick.inFlight, Model.quickRequest (Api.withDefault [] model.printers) quick ) of
+                ( True, _ ) ->
+                    ( Model.mapQuick (\q -> { q | queued = True }) model, Cmd.none )
+
+                ( False, Just request ) ->
+                    ( Model.mapQuick (\q -> { q | inFlight = True, queued = False, sent = q.seq }) model
+                    , Api.quickPreview request (QuickPreviewed quick.seq)
+                    )
+
+                -- No stock known yet, so there is nothing to fit the text to.
+                ( False, Nothing ) ->
+                    ( Model.mapQuick (\q -> { q | queued = False, preview = NotAsked }) model, Cmd.none )
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+{-| Take a preview reply.
+
+Requests go one at a time, so any reply is newer than the picture on screen
+and replaces it, keeping the sticker close behind the typing. A failure is only
+shown if it is for the latest change: an older request failing says nothing
+about what is typed now, and the picture already up is better than an error
+that the next reply will clear.
+
+The old picture stays up until the new one replaces it; nothing is dimmed or
+blanked in between, so typing does not make the sticker flicker.
+
+-}
+acceptQuickPreview : Int -> Result Http.Error Api.QuickPreview -> Model.Quick -> Model.Quick
+acceptQuickPreview n result quick =
+    let
+        settled =
+            { quick | inFlight = False }
+    in
+    case result of
+        Ok preview ->
+            { settled | preview = Success preview }
+
+        Err _ ->
+            if n == quick.seq then
+                { settled | preview = Api.fromResult result }
+
+            else
+                settled
+
+
+{-| The screen after a print reply: the text stays, so pressing Print again
+prints another.
+-}
+afterQuickPrint : Result Http.Error () -> Model.Quick -> Model.Quick
+afterQuickPrint _ quick =
+    { quick | printing = False }
+
+
+{-| Change a remembered choice: on screen, in the model, and on the phone.
+-}
+changeQuickSettings : (Model.QuickSettings -> Model.QuickSettings) -> Model -> ( Model, Cmd Msg )
+changeQuickSettings f model =
+    case Model.quickOf model of
+        Just quick ->
+            let
+                settings =
+                    f quick.settings
+            in
+            previewQuickNow
+                (Model.mapQuick (\q -> { q | settings = settings }) { model | quickSettings = settings })
+                |> withCmd (Ports.saveQuickSettings settings)
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+{-| Choose the stock the text is fitted to.
+
+With a printer, the choice is saved on the printer, so every phone sees the
+same roll. The list is updated at once rather than after the save, so the
+preview that follows is already of the new stock.
+
+-}
+setQuickStock : String -> Model -> ( Model, Cmd Msg )
+setQuickStock mediaId model =
+    let
+        printers =
+            Api.withDefault [] model.printers
+
+        chosen =
+            Model.mapQuick (\q -> { q | mediaId = mediaId, sheet = Model.NoSheet }) model
+    in
+    case Model.quickOf model |> Maybe.andThen (\q -> Model.quickPrinter printers q.settings) of
+        Just printer ->
+            let
+                loaded =
+                    { printer | mediaId = mediaId }
+            in
+            previewQuickNow { chosen | printers = Success (upsertPrinter loaded printers) }
+                |> withCmd (Api.updatePrinter loaded PrinterSaved)
+
+        Nothing ->
+            previewQuickNow chosen
+
+
+{-| Printers have arrived. On the quick print screen, a change in the stock
+being printed on means the preview is of the wrong sticker, so it is asked for
+again; so is the first preview, which had to wait for the printers to know
+what stock there is.
+-}
+printersArrived : Model -> Model -> ( Model, Cmd Msg )
+printersArrived model before =
+    case Model.quickOf model of
+        Just quick ->
+            let
+                mediaIn m =
+                    Model.quickMediaId (Model.quickPrinter (Api.withDefault [] m.printers) quick.settings) quick
+            in
+            if mediaIn model /= mediaIn before || (quick.preview == NotAsked && mediaIn model /= "") then
+                previewQuickNow model
+
+            else
+                ( model, Cmd.none )
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+startQuickPrint : Model -> ( Model, Cmd Msg )
+startQuickPrint model =
+    let
+        printers =
+            Api.withDefault [] model.printers
+    in
+    case Model.quickOf model of
+        Just quick ->
+            case ( Model.canQuickPrint printers quick, Model.quickRequest printers quick ) of
+                ( True, Just request ) ->
+                    ( Model.mapQuick (\q -> { q | printing = True }) model
+                    , Api.quickPrint request QuickPrinted
+                    )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        Nothing ->
+            ( model, Cmd.none )
 
 
 {-| End in-place editing when the press was not inside the edited object.

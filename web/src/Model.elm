@@ -13,6 +13,17 @@ module Model exposing
     , NoticeKind(..)
     , NewLabel
     , Page(..)
+    , Quick
+    , QuickSettings
+    , QuickSheet(..)
+    , defaultQuickSettings
+    , newQuick
+    , quickOf
+    , mapQuick
+    , quickPrinter
+    , quickMediaId
+    , quickRequest
+    , canQuickPrint
     , Size
     , StockDraft
     , emptyStockDraft
@@ -74,9 +85,14 @@ type alias Model =
     -- installation is configured to use. Both the editor and the settings page
     -- want them, so they are discovered once and held here.
     , devices : RemoteData (List Api.Device)
-    , fonts : RemoteData (List String)
+    , fonts : RemoteData (List Api.FontName)
     , page : Page
     , notice : Maybe Notice
+
+    -- What this phone last chose on the quick print screen. Held here as well
+    -- as on the screen so that leaving and coming back starts from the same
+    -- choices, and written to localStorage whenever it changes.
+    , quickSettings : QuickSettings
     }
 
 
@@ -85,6 +101,185 @@ type Page
     | Editing Editor
     | Printing Run
     | Settings Forms
+    | QuickPrinting Quick
+
+
+{-| The choices on the quick print screen that a phone remembers.
+
+The printer is remembered by id. One that has since been removed falls back to
+the first printer, see quickPrinter.
+
+-}
+type alias QuickSettings =
+    { printerId : String
+    , font : String
+    , bold : Bool
+    , margin : Types.Margin
+    , wrap : Bool
+    }
+
+
+defaultQuickSettings : QuickSettings
+defaultQuickSettings =
+    { printerId = ""
+    , font = ""
+    , bold = True
+    , margin = Types.MarginNormal
+    , wrap = True
+    }
+
+
+{-| The quick print screen: type some text, print it as large as it goes.
+
+Nothing here is a label. The server fits the text to the sticker on every
+request and keeps nothing.
+
+`seq` numbers changes. Every change takes the next number, and a debounced
+request only goes out if no later change has superseded it.
+
+At most one preview request is in flight. A change made while one is out is
+`queued` and sent the moment the reply arrives, numbered as the latest change.
+Replies therefore come back in the order they were asked for, so every reply is
+newer than the picture on screen and is shown, even if typing has moved on:
+the sticker keeps up with the typing at the pace the server can draw it.
+
+-}
+type alias Quick =
+    { text : String
+    , settings : QuickSettings
+    , rotate : Bool
+
+    -- Stock chosen while there is no printer to save it on. With a printer,
+    -- the printer's own loaded stock is what counts.
+    , mediaId : String
+    , sheet : QuickSheet
+    , preview : RemoteData Api.QuickPreview
+    , seq : Int
+
+    -- The number of the last request sent, whether or not it has returned.
+    , sent : Int
+    , inFlight : Bool
+    , queued : Bool
+    , printing : Bool
+    }
+
+
+{-| The list sliding up over the quick print screen, if any.
+-}
+type QuickSheet
+    = NoSheet
+    | StockSheet
+    | FontSheet
+    | PrinterSheet
+
+
+newQuick : QuickSettings -> Quick
+newQuick settings =
+    { text = ""
+    , settings = settings
+    , rotate = False
+    , mediaId = ""
+    , sheet = NoSheet
+    , preview = NotAsked
+    , seq = 0
+    , sent = 0
+    , inFlight = False
+    , queued = False
+    , printing = False
+    }
+
+
+quickOf : Model -> Maybe Quick
+quickOf model =
+    case model.page of
+        QuickPrinting quick ->
+            Just quick
+
+        _ ->
+            Nothing
+
+
+mapQuick : (Quick -> Quick) -> Model -> Model
+mapQuick f model =
+    case model.page of
+        QuickPrinting quick ->
+            { model | page = QuickPrinting (f quick) }
+
+        _ ->
+            model
+
+
+{-| The printer quick prints go to: the one this phone chose, or the first.
+-}
+quickPrinter : List Printer -> QuickSettings -> Maybe Printer
+quickPrinter printers settings =
+    case List.filter (\p -> p.id == settings.printerId && p.id /= "") printers of
+        chosen :: _ ->
+            Just chosen
+
+        [] ->
+            printers |> List.filter (\p -> p.id /= "") |> List.head
+
+
+{-| The stock the text is fitted to: what the printer is loaded with, or, when
+it has none set or there is no printer, what was picked on this screen.
+-}
+quickMediaId : Maybe Printer -> Quick -> String
+quickMediaId printer quick =
+    case printer of
+        Just p ->
+            if p.mediaId /= "" then
+                p.mediaId
+
+            else
+                quick.mediaId
+
+        Nothing ->
+            quick.mediaId
+
+
+{-| The request for the current state, or nothing while no stock is known.
+-}
+quickRequest : List Printer -> Quick -> Maybe Api.QuickRequest
+quickRequest printers quick =
+    let
+        printer =
+            quickPrinter printers quick.settings
+
+        mediaId =
+            quickMediaId printer quick
+    in
+    if mediaId == "" then
+        Nothing
+
+    else
+        Just
+            { text = quick.text
+            , font = quick.settings.font
+            , bold = quick.settings.bold
+            , wrap = quick.settings.wrap
+            , rotate = quick.rotate
+            , margin = quick.settings.margin
+            , mediaId = mediaId
+            , printerId = printer |> Maybe.map .id |> Maybe.withDefault ""
+            }
+
+
+{-| Whether Print can be pressed: a printer with stock set, something to
+print, and no job already on its way.
+-}
+canQuickPrint : List Printer -> Quick -> Bool
+canQuickPrint printers quick =
+    case quickPrinter printers quick.settings of
+        Just printer ->
+            printer.mediaId
+                /= ""
+                && String.trim quick.text
+                /= ""
+                && not quick.printing
+
+        Nothing ->
+            False
 
 
 {-| A label about to be printed.

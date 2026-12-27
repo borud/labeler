@@ -1,6 +1,7 @@
 module Api exposing
     ( Destination(..)
     , Device
+    , FontName
     , Preview
     , RemoteData(..)
     , Size
@@ -26,6 +27,12 @@ module Api exposing
     , preview
     , previewUrl
     , printLabel
+    , QuickPreview
+    , QuickRequest
+    , Box
+    , quickPreviewScale
+    , quickPreview
+    , quickPrint
     , saveLabel
     , tsplUrl
     , updatePrinter
@@ -357,11 +364,31 @@ optionalString field =
     D.oneOf [ D.field field D.string, D.succeed "" ]
 
 
-listFonts : (Result Http.Error (List String) -> msg) -> Cmd msg
+{-| A font family as labels store it, and the name the font menus show.
+-}
+type alias FontName =
+    { family : String
+    , name : String
+
+    -- Whether the server recommends the family for stickers: plain, sturdy
+    -- and legible at a distance.
+    , sticker : Bool
+    }
+
+
+listFonts : (Result Http.Error (List FontName) -> msg) -> Cmd msg
 listFonts toMsg =
     Http.get
         { url = Url.absolute [ "api", "fonts" ] []
-        , expect = expectJson toMsg (D.list D.string)
+        , expect =
+            expectJson toMsg
+                (D.list
+                    (D.map3 FontName
+                        (D.field "family" D.string)
+                        (D.field "name" D.string)
+                        (D.oneOf [ D.field "sticker" D.bool, D.succeed False ])
+                    )
+                )
         }
 
 
@@ -533,6 +560,139 @@ previewUrl labelId scale nonce params =
 tsplUrl : String -> String
 tsplUrl labelId =
     Url.absolute [ "api", "labels", labelId, "tspl" ] []
+
+
+-- QUICK PRINT
+
+
+{-| One piece of text, fitted as large as it will go on one sticker.
+
+Nothing is stored: the server builds the label from this on every request.
+
+-}
+type alias QuickRequest =
+    { text : String
+    , font : String
+    , bold : Bool
+    , wrap : Bool
+    , rotate : Bool
+    , margin : Types.Margin
+    , mediaId : String
+    , printerId : String
+    }
+
+
+type alias QuickPreview =
+    { png : String
+    , sizePt : Float
+    , lines : List String
+    , widthDots : Int
+    , heightDots : Int
+    , mediaId : String
+    , lineBoxes : List Box
+    }
+
+
+{-| A rectangle on the sticker, in printer dots.
+-}
+type alias Box =
+    { x : Int
+    , y : Int
+    , w : Int
+    , h : Int
+    }
+
+
+encodeQuick : QuickRequest -> List ( String, E.Value )
+encodeQuick req =
+    [ ( "text", E.string req.text )
+    , ( "font", E.string req.font )
+    , ( "bold", E.bool req.bold )
+    , ( "wrap", E.bool req.wrap )
+    , ( "rotate", E.bool req.rotate )
+    , ( "margin", E.string (Types.marginToString req.margin) )
+    , ( "mediaId", E.string req.mediaId )
+    ]
+        ++ (if req.printerId == "" then
+                []
+
+            else
+                [ ( "printerId", E.string req.printerId ) ]
+           )
+
+
+quickPreview : QuickRequest -> (Result Http.Error QuickPreview -> msg) -> Cmd msg
+quickPreview req toMsg =
+    Http.post
+        { url = Url.absolute [ "api", "quick", "preview" ] []
+        , body = Http.jsonBody (E.object (( "scale", E.int quickPreviewScale ) :: encodeQuick req))
+        , expect = expectJson toMsg decodeQuickPreview
+        }
+
+
+{-| Image pixels per printer dot in the preview.
+
+The picture is only ever scaled down to fit the screen, never up, so it is
+asked for large enough to fill a phone, and sharp on a dense display.
+
+-}
+quickPreviewScale : Int
+quickPreviewScale =
+    3
+
+
+decodeQuickPreview : D.Decoder QuickPreview
+decodeQuickPreview =
+    D.map7 QuickPreview
+        (D.field "png" D.string)
+        (D.oneOf [ D.field "sizePt" D.float, D.succeed 0 ])
+        (D.oneOf [ D.field "lines" (D.list D.string), D.succeed [] ])
+        (optionalInt "widthDots")
+        (optionalInt "heightDots")
+        (optionalString "mediaId")
+        (D.oneOf [ D.field "lineBoxes" (D.list decodeBox), D.succeed [] ])
+
+
+decodeBox : D.Decoder Box
+decodeBox =
+    D.map4 Box
+        (D.field "x" D.int)
+        (D.field "y" D.int)
+        (D.field "w" D.int)
+        (D.field "h" D.int)
+
+
+{-| Print quick text: one label per call. More labels means printing again.
+
+A 409 is kept as `Http.BadStatus 409` rather than turned into the server's
+message like every other failure: it means the stock loaded in the printer was
+changed by someone else since this phone last looked, and the caller has to
+recognise that to refresh rather than just report it.
+
+-}
+quickPrint : QuickRequest -> (Result Http.Error () -> msg) -> Cmd msg
+quickPrint req toMsg =
+    Http.post
+        { url = Url.absolute [ "api", "quick", "print" ] []
+        , body = Http.jsonBody (E.object (encodeQuick req))
+        , expect =
+            Http.expectStringResponse toMsg
+                (\response ->
+                    case response of
+                        Http.GoodStatus_ _ _ ->
+                            Ok ()
+
+                        Http.BadStatus_ metadata _ ->
+                            if metadata.statusCode == 409 then
+                                Err (Http.BadStatus 409)
+
+                            else
+                                Err (failure response)
+
+                        _ ->
+                            Err (failure response)
+                )
+        }
 
 
 {-| Http.get and Http.post cover two methods; the rest need building by hand.
