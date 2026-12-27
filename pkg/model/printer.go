@@ -27,6 +27,11 @@ type Printer struct {
 	// the label leaves the printer first. Which one is wanted depends on how
 	// the printer is set up and on how labels are read coming off it.
 	Rotate180 bool `db:"rotate_180" json:"rotate180"`
+	// OffsetXMM moves the print across the label, in millimetres; positive is
+	// to the right as the label comes out. It corrects for where this printer
+	// puts the stock under its head, which can leave centred artwork off centre
+	// on paper.
+	OffsetXMM float64 `db:"offset_x_mm" json:"offsetXMm"`
 	// MediaID is the stock currently loaded in the printer. Empty means nobody
 	// has said, which is different from saying it is loaded with nothing: the
 	// application warns on a mismatch and stays quiet when it does not know.
@@ -34,6 +39,11 @@ type Printer struct {
 	CreatedAt UnixTime `db:"created_at" json:"createdAt"`
 	UpdatedAt UnixTime `db:"updated_at" json:"updatedAt"`
 }
+
+// maxOffsetMM bounds the print offset. Misalignment from the guides is a few
+// millimetres; anything near this is a typo, and would push most of a label off
+// the paper.
+const maxOffsetMM = 10.0
 
 // Validate checks that the printer configuration is usable.
 func (p Printer) Validate() error {
@@ -50,6 +60,9 @@ func (p Printer) Validate() error {
 	}
 	if p.Density < 0 || p.Density > 15 {
 		return fmt.Errorf("printer %q: density must be 0-15, got %d", p.ID, p.Density)
+	}
+	if p.OffsetXMM < -maxOffsetMM || p.OffsetXMM > maxOffsetMM {
+		return fmt.Errorf("printer %q: offset must be within %g mm, got %g", p.ID, maxOffsetMM, p.OffsetXMM)
 	}
 	return nil
 }

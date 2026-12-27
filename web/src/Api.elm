@@ -324,6 +324,7 @@ printerFromDevice device =
     , speed = 4
     , rotate180 = False
     , mediaId = ""
+    , offsetXMm = 0
     }
 
 

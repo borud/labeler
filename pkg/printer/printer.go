@@ -143,6 +143,9 @@ type Job struct {
 	// printer's setup and on how the labels are read as they come off, so it
 	// is a choice rather than a correctness matter.
 	Rotate180 bool
+	// OffsetXDots moves the artwork across the label, positive to the right
+	// as the label leaves the printer. Whatever moves off an edge is lost.
+	OffsetXDots int
 }
 
 // BuildJob produces the TSPL a label would be printed with, without needing a
@@ -177,7 +180,7 @@ func compose(profile libmodel.Profile, job Job) (*tspl.Job, error) {
 	if err := fits(label.Bounds().Size(), job.Image.Bounds().Size(), profile); err != nil {
 		return nil, err
 	}
-	label.DrawImage(image.Point{}, job.Image)
+	label.DrawImage(image.Point{X: offsetX(job)}, job.Image)
 
 	copies := job.Copies
 	if copies < 1 {
@@ -195,6 +198,19 @@ func compose(profile libmodel.Profile, job Job) (*tspl.Job, error) {
 	built.Print(1, copies)
 
 	return built, nil
+}
+
+// offsetX is where the artwork's left edge goes on the label.
+//
+// The offset is a physical correction: it says which way the print has to move
+// as the label leaves the printer. DIRECTION 1 turns the whole label over, so
+// moving the artwork right on the label moves it left on the paper, and the
+// offset has to be turned over with it.
+func offsetX(job Job) int {
+	if job.Rotate180 {
+		return -job.OffsetXDots
+	}
+	return job.OffsetXDots
 }
 
 // direction maps the rotation choice onto TSPL's DIRECTION.

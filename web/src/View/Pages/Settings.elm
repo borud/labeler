@@ -202,6 +202,24 @@ settingsFields model printer pending =
                 , option [ value "180", Attr.selected printer.rotate180 ] [ text "180°" ]
                 ]
             ]
+        , field "Shift (mm)"
+            [ input
+                [ class "input input-number"
+                , type_ "number"
+                , Attr.step "0.5"
+                , Attr.min "-10"
+                , Attr.max "10"
+                , Attr.disabled pending
+                , Attr.title "Moves the print across the label. Positive moves it right as the label comes out, negative left. Use it when centred text comes out off centre."
+                , value (String.fromFloat printer.offsetXMm)
+                , committed
+                    (\raw ->
+                        String.toFloat (String.trim raw)
+                            |> Maybe.map (\mm -> SetPrinter { printer | offsetXMm = clamp -10 10 mm })
+                    )
+                ]
+                []
+            ]
         , field "Heat (0–15)"
             [ number pending 0 15 printer.density (\n -> SetPrinter { printer | density = n }) ]
         , field "Speed (ips)"

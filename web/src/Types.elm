@@ -1175,6 +1175,10 @@ type alias Printer =
     -- different from saying there is none: a mismatch is worth warning about
     -- and an unknown is not.
     , mediaId : String
+
+    -- Moves the print across the label, in mm, positive to the right as it
+    -- comes out. A correction for this printer, not part of any label.
+    , offsetXMm : Float
     }
 
 
@@ -1504,15 +1508,18 @@ decodeMedia =
 
 decodePrinter : D.Decoder Printer
 decodePrinter =
-    D.map8 Printer
-        (D.field "id" D.string)
-        (D.field "name" D.string)
-        (D.field "transport" D.string)
-        (optional "dpi" D.int 203)
-        (optional "density" D.int 0)
-        (optional "speed" D.int 0)
-        (optional "rotate180" D.bool False)
-        (optional "mediaId" D.string "")
+    D.map2 (<|)
+        (D.map8 Printer
+            (D.field "id" D.string)
+            (D.field "name" D.string)
+            (D.field "transport" D.string)
+            (optional "dpi" D.int 203)
+            (optional "density" D.int 0)
+            (optional "speed" D.int 0)
+            (optional "rotate180" D.bool False)
+            (optional "mediaId" D.string "")
+        )
+        (optional "offsetXMm" D.float 0)
 
 
 {-| A field that may be absent or null, with a fallback.
@@ -1762,6 +1769,7 @@ encodePrinter printer =
         , ( "speed", E.int printer.speed )
         , ( "rotate180", E.bool printer.rotate180 )
         , ( "mediaId", E.string printer.mediaId )
+        , ( "offsetXMm", E.float printer.offsetXMm )
         ]
 
 

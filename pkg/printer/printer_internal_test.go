@@ -48,3 +48,23 @@ func TestNotReadySaysWhatToDo(t *testing.T) {
 		})
 	}
 }
+
+func TestOffsetFollowsTheLabelOver(t *testing.T) {
+	tests := []struct {
+		name string
+		job  Job
+		want int
+	}{
+		{"no offset", Job{}, 0},
+		{"right", Job{OffsetXDots: 20}, 20},
+		{"left", Job{OffsetXDots: -20}, -20},
+		{"right with the label turned", Job{OffsetXDots: 20, Rotate180: true}, -20},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := offsetX(tc.job); got != tc.want {
+				t.Errorf("offsetX = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

@@ -192,7 +192,7 @@ redirects =
 
 printer : String -> String -> Types.Printer
 printer id mediaId =
-    { id = id, name = id, transport = "usb:" ++ id, dpi = 203, density = 8, speed = 4, rotate180 = False, mediaId = mediaId }
+    { id = id, name = id, transport = "usb:" ++ id, dpi = 203, density = 8, speed = 4, rotate180 = False, mediaId = mediaId, offsetXMm = 0 }
 
 
 printers : Test

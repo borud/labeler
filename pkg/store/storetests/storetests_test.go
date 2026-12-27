@@ -69,7 +69,7 @@ func testPrinter(id string) model.Printer {
 	return model.Printer{
 		ID: id, Name: "XP-420B", Transport: "null://",
 		DPI: model.DefaultDPI, Density: 8, Speed: 4,
-		MediaID: "m1",
+		MediaID: "m1", OffsetXMM: -2.5,
 	}
 }
 
@@ -475,6 +475,9 @@ func TestPrinterRoundTrip(t *testing.T) {
 	// would silently turn the check off rather than fail visibly.
 	if got.MediaID != "m1" {
 		t.Errorf("MediaID = %q, want the loaded stock to round-trip", got.MediaID)
+	}
+	if got.OffsetXMM != -2.5 {
+		t.Errorf("OffsetXMM = %g, want -2.5", got.OffsetXMM)
 	}
 
 	printers, err := s.ListPrinters(ctx)

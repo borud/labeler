@@ -434,3 +434,15 @@ func TestPrinterValidate(t *testing.T) {
 		})
 	}
 }
+
+func TestPrinterOffsetIsBounded(t *testing.T) {
+	p := model.Printer{ID: "p", Transport: "null://", DPI: 203, OffsetXMM: -2.5}
+	if err := p.Validate(); err != nil {
+		t.Errorf("a few millimetres should be accepted: %v", err)
+	}
+
+	p.OffsetXMM = 25
+	if err := p.Validate(); err == nil {
+		t.Error("an offset of 25 mm was accepted")
+	}
+}

@@ -173,6 +173,9 @@ func newPrintJob(bitmap *raster.Bitmap, media model.Media, settings model.Printe
 			Density:   settings.Density,
 			Speed:     settings.Speed,
 			Rotate180: settings.Rotate180,
+			// Truncating a negative offset toward zero is as good as
+			// rounding it: a dot is an eighth of a millimetre.
+			OffsetXDots: model.MMToDotsAt(settings.OffsetXMM, profile.DPI()),
 		},
 		Target:  destination,
 		Profile: profile,

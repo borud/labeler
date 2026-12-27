@@ -138,7 +138,6 @@ type Msg
     | QuickOpenSheet Model.QuickSheet
     | QuickCloseSheet
     | QuickSetStock String
-    | QuickDebounced Int
     | QuickPreviewed Int (Result Http.Error Api.QuickPreview)
     | QuickPrint
     | QuickPrinted (Result Http.Error ())
@@ -918,7 +917,7 @@ transition msg model =
             ( { model | notice = Nothing }, Cmd.none )
 
         QuickSetText text ->
-            scheduleQuickPreview (Model.mapQuick (\q -> { q | text = text }) model)
+            previewQuickNow (Model.mapQuick (\q -> { q | text = text }) model)
 
         -- The text field keeps the keyboard: clearing is the start of typing
         -- something else.
@@ -952,18 +951,6 @@ transition msg model =
 
         QuickSetStock mediaId ->
             setQuickStock mediaId model
-
-        QuickDebounced n ->
-            case Model.quickOf model of
-                Just quick ->
-                    if quick.seq == n && quick.sent /= n then
-                        sendQuickPreview model
-
-                    else
-                        ( model, Cmd.none )
-
-                Nothing ->
-                    ( model, Cmd.none )
 
         QuickPreviewed n result ->
             let
@@ -1018,18 +1005,6 @@ transition msg model =
 -- QUICK PRINT
 
 
-{-| How long typing has to pause before the preview is asked for, in ms.
-
-Short, because the text is typed onto the sticker itself and has to appear
-there as it is typed. What keeps a fast typist from flooding the server is that
-only one request is ever out at a time, not the pause.
-
--}
-quickPreviewDelay : Float
-quickPreviewDelay =
-    120
-
-
 {-| The id of the text field laid over the sticker.
 -}
 quickTextId : String
@@ -1042,31 +1017,12 @@ closeQuickSheet =
     Model.mapQuick (\q -> { q | sheet = Model.NoSheet })
 
 
-{-| Take the next request number and ask for a preview once typing pauses.
-
-Each keystroke supersedes the last, so only the final one in a burst reaches
-the server.
-
--}
-scheduleQuickPreview : Model -> ( Model, Cmd Msg )
-scheduleQuickPreview model =
-    case Model.quickOf model of
-        Just quick ->
-            let
-                n =
-                    quick.seq + 1
-            in
-            ( Model.mapQuick (\q -> { q | seq = n }) model
-            , Process.sleep quickPreviewDelay |> Task.perform (\_ -> QuickDebounced n)
-            )
-
-        Nothing ->
-            ( model, Cmd.none )
-
-
 {-| Take the next request number and ask for a preview straight away.
 
-For a tap on a control: it is one deliberate change, not a burst.
+Every keystroke and every tap asks at once, so the sticker follows the typing
+as closely as the server can render. What keeps a fast typist from flooding the
+server is that only one request is ever out: changes made meanwhile collapse
+into one request for the latest text, sent the moment the reply arrives.
 
 -}
 previewQuickNow : Model -> ( Model, Cmd Msg )
